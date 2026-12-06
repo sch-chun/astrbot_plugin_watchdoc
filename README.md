@@ -6,7 +6,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.24.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v0.4.0-green)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v0.5.0-green)](CHANGELOG.md)
 
 ---
 
@@ -39,6 +39,7 @@
         ├─ 按推送会话的人格分组（人格相同共用一份总结）
         ├─ 调 LLM 总结（单次调用，或开启 Agent 循环让模型自己查原文）
         ├─ 推送到配置的会话，并追加进会话历史
+        ├─（可选）按 meme_manager 配置追加一张表情包
         └─ 存档到插件数据目录
 ```
 
@@ -106,12 +107,19 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 | --- | --- | --- |
 | `cron` | `0 */6 * * *` | 检查周期，五段式 cron 表达式 |
 | `summary_provider` | 留空 | 总结用模型，留空则使用 AstrBot 的默认对话模型 |
+| `enable_log_summary` | `false` | 独立日志摘要：开启后额外用全文 diff 生成一句话摘要，记入变更存档；会多一次模型调用 |
+| `log_summary_provider` | 留空 | 日志摘要模型，指定更轻量模型专门出摘要；仅在开启独立日志摘要时显示，留空用默认模型 |
+| `max_history` | `50` | 每个监控项保留的变更记录条数（1–500），超出删最旧 |
 | `use_session_persona` | `true` | 按推送会话的人格生成总结；人格相同的会话共用一份 |
-| `agent_mode` | `false` | 用 Agent 循环做总结，模型可自行调用人格允许的工具并查阅变更前后原文 |
-| `agent_max_steps` | `16` | Agent 最大轮次。设为 16 及以上时，AstrBot 会在用到 80% / 90% / 95% 时提前追加收尾提醒 |
-| `history_rounds` | `0` | 总结时参考的会话对话历史轮数：`0`=关闭（按人格分组共用一份总结）；`-1`=不限制（取全部对话）；`>0`=取最近 N 轮（每轮约一条用户 + 一条助手，即最近 2N 条），附在 prompt 末尾以多命中提示缓存前缀 |
-| `ignore_patterns` | `[]` | 全局忽略规则（正则），在归一化阶段从文本中删除匹配内容 |
+| `livingmemory_top_k` | `0` | `0`=关闭长期记忆参考（默认）；`>0`=总结时从 LivingMemory 召回最近 N 条相关记忆，需已安装并启用该插件 |
+| `agent_max_steps` | `0` | Agent 最大轮次。设为 0 关闭（默认）；>0 启用，AstrBot 在用到 80% / 90% / 95% 时提前追加收尾提醒 |
+| `history_rounds` | `0` | 参考会话对话历史轮数：`0`=关闭（按人格分组共用一份总结）；`-1`=不限制（取全部对话）；`>0`=取最近 N 轮（每轮约一条用户 + 一条助手，即最近 2N 条），附在 prompt 末尾以多命中提示缓存前缀 |
+| `ignore_patterns` | `[]` | 全局忽略规则（正则表达式，在归一化阶段从文本中删除匹配内容） |
 | `proxy_url` | 留空 | 代理地址（http(s)，如 `http://127.0.0.1:7890`）；留空直连，代理不可用自动回退直连 |
+| `send_meme` | `false` | 总结后按 meme_manager 的配置额外发一张表情包（需安装并启用 meme_manager 且开启其选图功能）；是否实际发送还取决于其发送概率与选图结果 |
+| `page_background` | 留空 | 配置页背景图（png/jpg/jpeg/webp，单张） |
+| `page_background_opacity` | `0.2` | 背景图不透明度（0–1），仅在配置背景图时生效 |
+| `page_background_blur` | `0` | 背景图模糊半径（像素），仅在配置背景图时生效 |
 
 每个监控项还可以单独写一条**任务指令**，随 diff 一起送给模型；留空则回落到内置默认指令（「总结变化 / 对调用方的影响 / 需做的调整」）。
 

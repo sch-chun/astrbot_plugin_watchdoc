@@ -837,7 +837,7 @@ async def test_agent_prompt_uses_custom_instruction(monkeypatch, tmp_path):
     """agent 模式同样用自定义指令，且不额外拼接默认措辞。"""
     target = {**TARGET, "instruction": "只关注鉴权相关的变化"}
     plugin, ctx = make_plugin(
-        monkeypatch, tmp_path, {"agent_mode": True, "targets": [target]}
+        monkeypatch, tmp_path, {"agent_max_steps": 16, "targets": [target]}
     )
     patch_fetch(monkeypatch, plugin, HTML)
     await plugin._check_all()
@@ -864,10 +864,10 @@ async def test_api_get_targets_exposes_default_instruction(monkeypatch, tmp_path
     assert data["targets"][0]["id"] == "demo"
 
 
-async def test_default_instruction_follows_agent_mode(monkeypatch, tmp_path):
+async def test_default_instruction_follows_agent_steps(monkeypatch, tmp_path):
     """开着 agent 时预填的应是 agent 版文案，否则模型不知道可以查原文。"""
     plugin, _ = make_plugin(
-        monkeypatch, tmp_path, {"agent_mode": True, "targets": [TARGET]}
+        monkeypatch, tmp_path, {"agent_max_steps": 16, "targets": [TARGET]}
     )
 
     data = json.loads((await plugin._api_get_targets()).body)
@@ -978,7 +978,10 @@ async def test_agent_uses_default_provider_when_unset(monkeypatch, tmp_path):
     plugin, ctx = make_plugin(
         monkeypatch,
         tmp_path,
-        {"agent_mode": True, "targets": [{**TARGET, "sessions": ["a:GroupMessage:1"]}]},
+        {
+            "agent_max_steps": 16,
+            "targets": [{**TARGET, "sessions": ["a:GroupMessage:1"]}],
+        },
     )
     patch_fetch(monkeypatch, plugin, HTML)
     await plugin._check_all()
@@ -995,7 +998,7 @@ async def test_agent_prefers_configured_provider(monkeypatch, tmp_path):
         monkeypatch,
         tmp_path,
         {
-            "agent_mode": True,
+            "agent_max_steps": 16,
             "summary_provider": "picked-provider",
             "targets": [{**TARGET, "sessions": ["a:GroupMessage:1"]}],
         },
@@ -1009,7 +1012,7 @@ async def test_agent_prefers_configured_provider(monkeypatch, tmp_path):
     assert ctx.agent_calls[0]["chat_provider_id"] == "picked-provider"
 
 
-async def test_agent_mode_off_keeps_single_call(monkeypatch, tmp_path):
+async def test_agent_steps_off_keeps_single_call(monkeypatch, tmp_path):
     """默认关闭 agent 循环，成本与行为都和单次调用一致。"""
     plugin, ctx = make_plugin(monkeypatch, tmp_path, {"targets": [TARGET]})
     patch_fetch(monkeypatch, plugin, HTML)
@@ -1022,12 +1025,12 @@ async def test_agent_mode_off_keeps_single_call(monkeypatch, tmp_path):
     assert len(ctx.provider.calls) == 1
 
 
-async def test_agent_mode_runs_tool_loop(monkeypatch, tmp_path):
+async def test_agent_steps_runs_tool_loop(monkeypatch, tmp_path):
     """开启 agent 后走工具循环，并把人格、轮次上限、diff 一并带过去。"""
     plugin, ctx = make_plugin(
         monkeypatch,
         tmp_path,
-        {"agent_mode": True, "agent_max_steps": 7, "targets": [TARGET]},
+        {"agent_max_steps": 7, "targets": [TARGET]},
     )
     patch_fetch(monkeypatch, plugin, HTML)
     await plugin._check_all()
@@ -1045,13 +1048,16 @@ async def test_agent_mode_runs_tool_loop(monkeypatch, tmp_path):
     assert "agent 总结" in str(ctx.sent[0][1].chain[0])
 
 
-async def test_agent_mode_applies_persona(monkeypatch, tmp_path):
+async def test_agent_steps_applies_persona(monkeypatch, tmp_path):
     """agent 模式同样要带上会话人格。"""
     manager = FakePersonaManager({"a:GroupMessage:1": "人格甲"})
     plugin, ctx = make_plugin(
         monkeypatch,
         tmp_path,
-        {"agent_mode": True, "targets": [{**TARGET, "sessions": ["a:GroupMessage:1"]}]},
+        {
+            "agent_max_steps": 16,
+            "targets": [{**TARGET, "sessions": ["a:GroupMessage:1"]}],
+        },
         persona_manager=manager,
     )
     patch_fetch(monkeypatch, plugin, HTML)
@@ -1064,10 +1070,10 @@ async def test_agent_mode_applies_persona(monkeypatch, tmp_path):
     assert system_prompt.endswith("\n# Persona Instructions\n\n人格甲\n")
 
 
-async def test_agent_error_falls_back_to_single_call(monkeypatch, tmp_path):
+async def test_agent_steps_error_falls_back_to_single_call(monkeypatch, tmp_path):
     """agent 返回错误态时退回单次调用，不能把这次变更吞掉。"""
     plugin, ctx = make_plugin(
-        monkeypatch, tmp_path, {"agent_mode": True, "targets": [TARGET]}
+        monkeypatch, tmp_path, {"agent_max_steps": 16, "targets": [TARGET]}
     )
     ctx.agent_response = FakeLLMResponse("模型崩了", role="err")
     patch_fetch(monkeypatch, plugin, HTML)

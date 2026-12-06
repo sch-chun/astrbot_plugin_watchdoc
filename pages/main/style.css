@@ -969,3 +969,488 @@ ul {
 .side .panel label textarea {
   background: var(--glass-panel-bg);
 }
+
+/* ---------- 顶栏左侧竖向切换标签 ---------- */
+
+/* 整页横向已被配置页占满，把功能切换挪到左侧窄条、文字竖向排，省横向空间 */
+.app {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.tabs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 6px;
+  border-right: 1px solid var(--border);
+  /* 与顶栏同款半透明，透出背景图 */
+  background: var(--glass-bg);
+}
+
+.app-title {
+  /* 左栏选项卡栏顶部的大标题：与竖向标签页同款竖排，作为品牌标识 */
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 4px;
+  margin: 0 0 8px;
+  padding: 2px 4px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--accent);
+  text-align: center;
+  user-select: none;
+}
+
+.tab {
+  /* 文字竖向排版：左侧窄条里每个标签竖着写 */
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 2px;
+  padding: 12px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab:hover:not(.active) {
+  border-color: var(--accent);
+}
+
+.tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .tab.active {
+  color: #04251c;
+}
+
+/* 每个 tab 各自占满右侧；.tab-panel 设为 display:flex 会盖掉 UA 的
+   [hidden]{display:none}，必须显式复位，否则隐藏面板仍占位、内容叠在一起
+   （与 .md-view-toggle[hidden] 同一坑） */
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+/* ---------- 变更记录 ---------- */
+
+.ch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--glass-bg);
+}
+
+.ch-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ch-target {
+  max-width: 240px;
+}
+
+.ch-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+/* 时间线：左侧竖轴 + 右侧卡片 */
+.timeline {
+  position: relative;
+  padding-left: 18px;
+}
+
+.timeline::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  background: var(--border);
+}
+
+.record-card {
+  position: relative;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  /* 与 .panel 同款毛玻璃，延续设计语言 */
+  background: color-mix(in srgb, var(--panel) 30%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* 卡片左圆点落在时间线竖轴上 */
+.record-card::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 16px;
+  width: 10px;
+  height: 10px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--bg);
+}
+
+.record-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.record-target {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.record-time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.record-summary {
+  margin: 8px 0 0;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+/* 摘要来源小标签：区分「日志摘要」（独立、无人格）与「AI 总结」（推送用、带人格） */
+.summary-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.7;
+  color: var(--accent);
+  background: var(--accent-soft);
+  vertical-align: middle;
+}
+
+.record-summary-text {
+  margin: 4px 0 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 折叠态：最多展示 4 行，超出用 … 截断；展开即移除 .collapsed 显示全文 */
+.record-summary-text.collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.summary-toggle {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 12px;
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.summary-toggle:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.summary-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.record-docs {
+  margin-top: 8px;
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}
+
+.record-doc {
+  margin-bottom: 8px;
+}
+
+.record-doc:last-child {
+  margin-bottom: 0;
+}
+
+.record-doc-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  word-break: break-all;
+  border-radius: 6px;
+  padding: 1px 4px;
+  margin-left: -4px;
+}
+
+.record-doc-name:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.record-doc-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.record-doc-url {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 11px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--muted);
+  background: var(--panel);
+  cursor: pointer;
+  text-align: left;
+  word-break: break-all;
+}
+
+.record-doc-url:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.record-doc-url:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* diff 块：等宽字体、超长内部滚动；绿增 / 红删沿用代码 diff 习惯；
+   左侧双列行号槽（旧/新），hunk 之间用虚线省略分隔行替代原始 @@ 头 */
+.diff {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font: 12px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace;
+  white-space: pre;
+  word-break: normal;
+}
+
+.diff[hidden] {
+  display: none;
+}
+
+.diff-line {
+  display: block;
+}
+
+.diff-gutter {
+  display: inline-block;
+  min-width: 15ch;
+  margin-right: 10px;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+  opacity: 0.75;
+}
+
+.diff-content {
+  color: var(--text);
+}
+
+.diff-line.add {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.diff-line.del {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+[data-theme="dark"] .diff-line.add {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+[data-theme="dark"] .diff-line.del {
+  background: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+
+/* hunk 之间省略的未变更行：虚线分隔 + 斜体提示 */
+.diff-sep {
+  display: block;
+  padding: 2px 0;
+  color: var(--muted);
+  font-style: italic;
+  opacity: 0.85;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+}
+
+/* 文档详情：Diff / 前后原文 视图切换 + 前后原文并排 */
+/* 平滑展开：grid 0fr→1fr 过渡（现代浏览器支持），替代 hidden 的瞬时显隐；
+   对动态高度自适应，iframe 内无布局抖动 */
+.record-doc-detail {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.22s ease, opacity 0.22s ease;
+}
+
+.record-doc.open .record-doc-detail {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.record-doc-detail-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.record-doc.open .record-doc-detail-inner {
+  margin-top: 6px;
+}
+
+/* 可展开提示箭头：收起指向右，展开转 90° 向下并染主题色 */
+.doc-caret {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid var(--muted);
+  transition: transform 0.22s ease, border-left-color 0.22s ease;
+}
+
+.record-doc.open .doc-caret {
+  transform: rotate(90deg);
+  border-left-color: var(--accent);
+}
+
+.doc-view-toggle {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.doc-view-btn {
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.doc-view-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+[data-theme="dark"] .doc-view-btn.active {
+  color: #04251c;
+}
+
+.doc-view[hidden] {
+  display: none;
+}
+
+.orig-view {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.orig-block {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.orig-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.orig-text {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font: 12px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
+@media (max-width: 720px) {
+  .orig-view {
+    flex-direction: column;
+  }
+}
+
+/* 复制链接按钮内联反馈（替代浮层弹窗）：成功染主题色，失败染警示色，1.5s 后还原 */
+.record-doc-url.copied {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.record-doc-url.copy-fail {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .record-doc-detail,
+  .doc-caret {
+    transition: none;
+  }
+}
+
+.ch-empty,
+.ch-fail {
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.ch-fail {
+  color: var(--danger);
+}

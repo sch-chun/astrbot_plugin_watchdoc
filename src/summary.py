@@ -211,6 +211,60 @@ async def summarize(
     return (resp.completion_text or "").strip() or "（LLM 返回空内容）"
 
 
+# 日志摘要指令：与推送总结无关，强调「一句话、克制」——它只是变更记录里的标题式摘要，
+# 不展开影响与调整建议；也不读用户自定义 instruction，避免被长指令带偏长度。
+LOG_SUMMARY_INSTRUCTION = (
+    "请只依据下面的完整 diff（含未变动部分的上下文）作答，不要臆测。"
+    "用一句话概括本次文档发生了什么变化，不超过 60 字，直接给结论，不要分点、不要解释。"
+)
+
+
+async def summarize_log(provider, target: dict, changed_docs: list[dict]) -> str:
+    """调用 LLM 生成一句话日志摘要，仅用全文 diff，不带人格/历史。
+
+    与 ``summarize`` 的区别：不读取会话人格、不拼会话历史、不套用监控项自定义
+    instruction，只把每篇文档的「全文 diff」喂给模型，要求它出一句话日志。
+
+    Args:
+        provider: 模型 Provider，为 None 时返回空串（不强行回落到原始 diff，
+            因为日志摘要只是可选点缀，缺模型就不写）。
+        target: 监控项配置。
+        changed_docs: 本次变化的文档列表，每项需含 name/url/full_diff。
+
+    Returns:
+        一句话日志摘要；调用失败或无模型时返回空串。
+    """
+    if provider is None:
+        return ""
+
+    parts = []
+    for i, d in enumerate(changed_docs, 1):
+        parts.append(
+            f"文档 {i}：{d.get('name') or d.get('url')}\n"
+            f"地址：{d.get('url')}\n\n"
+            f"以下为该文档本次抓取与上次快照之间的完整 diff（含未变动上下文）：\n\n"
+            f"{d.get('full_diff') or ''}"
+        )
+    prompt = (
+        f"监控项：{target.get('name') or target.get('id')}\n\n"
+        f"本次检测中，以下 {len(changed_docs)} 篇文档同属一个监控组并发生了变化，"
+        "请关联起来一并概括：\n\n"
+        + "\n\n".join(parts)
+        + f"\n\n{LOG_SUMMARY_INSTRUCTION}"
+    )
+    system_prompt = _system_prompt("")  # 空人格：日志摘要不带任何会话人格
+    try:
+        resp = await provider.text_chat(
+            prompt=prompt,
+            session_id=f"astrbot_plugin_watchdoc:log:{target.get('id')}",
+            system_prompt=system_prompt,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"[watchdoc] 调用 LLM 生成日志摘要失败: {exc}")
+        return ""
+    return (resp.completion_text or "").strip() or ""
+
+
 async def summarize_with_agent(
     context: Context,
     target: dict,

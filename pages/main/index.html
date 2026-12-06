@@ -3,13 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Watchdoc 配置</title>
+    <title>Watchdoc</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <!-- 配置页背景层：仅在配置了背景图时由 JS 注入图片 + 透明度/模糊度；默认仅显示主题底色，不显空 -->
     <div id="page-bg"><div id="page-bg-img"></div></div>
-    <header class="bar">
+    <div class="app">
+      <nav class="tabs" aria-label="功能切换">
+        <h1 class="app-title">Watchdoc</h1>
+        <button type="button" class="tab active" data-tab="config">配置</button>
+        <button type="button" class="tab" data-tab="changelog">变更记录</button>
+      </nav>
+      <div class="tab-panel" data-panel="config">
+      <header class="bar">
       <input id="url" type="text" placeholder="输入文档地址，例如 https://docs.example.com/api" />
       <button id="fetch" class="primary">抓取</button>
       <button id="pick" disabled>选取区域</button>
@@ -103,6 +110,23 @@
         </div>
       </aside>
     </main>
+      </div><!-- /tab-panel[data-panel=config] -->
+
+      <div class="tab-panel" data-panel="changelog" hidden>
+        <header class="ch-bar">
+          <strong class="ch-title">变更记录</strong>
+          <select id="ch-target" class="ch-target" aria-label="按监控项筛选">
+            <option value="">全部监控项</option>
+          </select>
+          <button type="button" id="ch-refresh" class="ch-refresh">刷新</button>
+          <span id="ch-status" class="status"></span>
+        </header>
+        <main class="ch-main">
+          <div id="ch-list" class="timeline"></div>
+          <button type="button" id="ch-more" class="more-btn" hidden>加载更多</button>
+        </main>
+      </div><!-- /tab-panel[data-panel=changelog] -->
+    </div><!-- /app -->
 
     <div class="modal-overlay" id="confirm-modal">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">

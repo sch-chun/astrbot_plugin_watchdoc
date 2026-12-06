@@ -70,6 +70,35 @@ def make_diff(old: str, new: str) -> str:
     )
 
 
+def make_full_diff(old: str, new: str) -> str:
+    """生成含未变动部分的完整 unified diff，用于日志摘要。
+
+    ``make_diff`` 只保留变更片段加 2 行上下文，模型看不到未变动的全文；
+    日志摘要需要「全文 diff」做背景，于是把 ``n`` 提到极大，使所有行都落入
+    同一个 hunk 的上下文区（前缀空格），模型因此能看到完整文档而非仅有变更片段。
+
+    行号仍然连续、与原文一致，查阅工具可按 @@ 定位。
+
+    Args:
+        old: 上次快照。
+        new: 本次抓取。
+
+    Returns:
+        unified diff 文本（含未变动行）。
+    """
+    line_count = max(len(old.splitlines()), len(new.splitlines()), 1)
+    return "\n".join(
+        difflib.unified_diff(
+            old.splitlines(),
+            new.splitlines(),
+            fromfile="上次快照",
+            tofile="本次抓取",
+            lineterm="",
+            n=line_count,
+        )
+    )
+
+
 def safe_name(raw: str) -> str:
     """把监控项 ID / URL 转成安全文件名。
 

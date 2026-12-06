@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [0.5.0] - 2026-11-09
+
+### Added
+
+- **独立日志摘要（`enable_log_summary`）**：开启后，每次文档变更额外调用一次 AI 生成一句话日志摘要，专门记录在变更存档里，便于在日志/外部系统快速定位要点。该调用仅传入**全文 diff**（`make_full_diff`，含未变动行的完整 diff），不带入格、会话历史与会话人格，因此不会污染任何会话上下文。
+- **日志摘要模型选择（`log_summary_provider`）**：用 `select_provider` 指定更轻量的模型专门出日志摘要；留空则使用 AstrBot 默认对话模型。该项通过 `condition: { enable_log_summary: true }` 仅在开关开启时显示，提示文案已精简。
+- **变更记录保留条数（`max_history`）**：int 配置（默认 50，范围 1–500），控制每个监控项保留的变更记录条数；超过后自动删除最旧记录。
+- **变更记录摘要折叠**：摘要超出 4 行时出现「展开」按钮，点击在「展开 / 收起」间切换；**仅当摘要被截断时才显示展开按钮**，未截断的短摘要不显示。针对 `-webkit-line-clamp` 伪溢出在隐藏面板首轮测量为 0 高度的问题，增加 `ResizeObserver` 安全网。
+- **摘要来源标签**：开启日志摘要时记录优先展示 `log_summary` 并标注「日志摘要」；未开启或无日志摘要时回退普通推送总结并标注「AI 总结」，两种摘要一眼可辨。
+- **文档链接复制**：变更记录里的文档链接改为点击复制到剪贴板（`copyText` 先试 `navigator.clipboard.writeText` 并带 800ms 超时，失败回退 `execCommand`）；按钮内联反馈「已复制 ✓ / 复制失败，请手动复制」。**移除原右上角浮层 toast 弹窗**，不再新增任何弹窗（iframe 内不支持跳转，故改为复制）。
+- **Diff 视图增强**：标注行号；hunk 之间存在间隔时显示「⋯ 中间省略 N 行 ⋯ / 开头省略 N 行 ⋯」分隔行；支持间断多行 diff 的正确显示。
+- **插件页目录迁移**：从 `pages/designer/` 迁移至 `pages/main/`，与 AstrBot 面板页约定对齐。
+- **总结后发送表情包（`send_meme`）**：开启后，每次推送文档变更总结时，按 meme_manager 自身的配置额外发一张表情包（需安装并启用 meme_manager 且开启其选图功能）。选图算法、粒度（语义 / 分类）与选图器（辅助模型 / 决策服务）完全复用 meme_manager，并遵循其发送概率门控；未配置选图器时不发送。配置新增同开关，默认关闭。
+
+### Changed
+
+- **配置项精简与合并**：
+  - 移除 `agent_mode`（「总结使用 Agent 循环」布尔开关）；Agent 循环改由 `agent_max_steps` 控制——设为 `0` 即关闭（新默认值），`>0` 启用，原 `agent_max_steps` 默认值由 `16` 改为 `0`。
+  - 若干配置项显示名简化：`检查周期`、`独立日志摘要`（去「生成」）、`带上会话人格`（去「总结时」）、`LivingMemory 召回记忆条数`、`参考会话对话历史轮数`、`变更记录保留条数`（压缩原长名）；`全局忽略规则` 的正则说明从名称括号移入 hint；`代理地址` 的 hint 精简。
+
 ## [0.4.0] - 2026-11-08
 
 ### Fixed
