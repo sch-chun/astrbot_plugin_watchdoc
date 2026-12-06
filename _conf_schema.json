@@ -1,89 +1,104 @@
 {
-  "cron": {
-    "description": "检查周期（cron 表达式）",
-    "type": "string",
-    "default": "0 */6 * * *",
-    "hint": "五段式 cron，默认每 6 小时一次。任务会出现在面板的定时任务页：有监控项时自动创建，清空监控项后自动撤掉，改动将在插件重载或保存监控项后按此处配置重置。监控项在插件详情页的「Watchdoc 配置」页面里添加"
-  },
-  "summary_provider": {
-    "description": "总结用模型",
-    "type": "string",
-    "_special": "select_provider",
-    "default": "",
-    "hint": "留空则使用 AstrBot 的默认对话模型"
-  },
-  "use_session_persona": {
-    "description": "总结时带上会话人格",
-    "type": "bool",
-    "default": true,
-    "hint": "按每个推送会话当前生效的人格生成总结；人格相同的会话共用一份。关闭后所有会话共用一份不含人格的总结"
-  },
-  "livingmemory_top_k": {
-    "description": "总结时从 LivingMemory 召回的记忆条数",
-    "type": "int",
-    "default": 0,
-    "min": 0,
-    "max": 50,
-    "hint": "设为 0 关闭长期记忆参考（默认值）；大于 0 时，Watchdoc 在总结文档变更时召回 LivingMemory（lxfight）最近 N 条相关记忆作为上下文，N 即此处数值。需已安装并启用 LivingMemory 插件；访问受其作用域与白名单配置约束。"
-  },
-  "agent_mode": {
-    "description": "总结使用 Agent 循环",
-    "type": "bool",
-    "default": false,
-    "hint": "开启后模型可自行调用人格允许的工具，并按需查阅变更前后原文。代价是多轮对话，token 消耗明显更高"
-  },
-  "agent_max_steps": {
-    "description": "Agent 最大轮次",
-    "type": "int",
-    "default": 16,
-    "hint": "仅在 Agent 循环开启时生效。达到上限时 AstrBot 会拔掉工具并让模型收尾；设为 16 及以上，还会在用到 80% / 90% / 95% 时提前追加收尾提醒"
-  },
-  "history_rounds": {
-    "description": "总结时参考的会话对话历史轮数",
-    "type": "int",
-    "default": 0,
-    "min": -1,
-    "hint": "0=关闭历史参考（按人格分组共用一份总结）；-1=不限制轮数（取全部对话）；>0=取最近 N 轮（每轮约含一条用户与一条助手消息，即取最近 2N 条消息）"
-  },
-  "ignore_patterns": {
-    "description": "全局忽略规则（正则表达式）",
-    "type": "list",
-    "default": [],
-    "hint": "在归一化阶段从文本中删除匹配内容。仅在确认页面存在动态噪音时添加"
-  },
-  "proxy_url": {
-    "description": "代理地址",
-    "type": "string",
-    "default": "",
-    "hint": "代理地址（http(s)，如 http://127.0.0.1:7890；也可只填 host:port 如 127.0.0.1:7890，会自动补全 http://）。填了则所有页面抓取优先走此代理，漏写 scheme 会自动补全。留空则沿用系统 http_proxy/https_proxy 环境变量（若设置了），否则直连。代理连接失败、超时或地址非法时自动回退直连（注意：回退是绕过任何代理的真直连，若目标站本身必须经代理才能访问，则代理挂掉时回退也救不回该目标）"
-  },
-  "page_background": {
-    "description": "配置页背景图",
-    "type": "file",
-    "file_types": ["png", "jpg", "jpeg", "webp"],
-    "default": [],
-    "hint": "为 Watchdoc 配置页设置背景图；留空则不显示背景。仅支持单张图片，建议控制在数 MB 内，过大将拖慢页面加载"
-  },
-  "page_background_opacity": {
-    "description": "背景图不透明度",
-    "type": "float",
-    "default": 0.2,
-    "slider": {
-      "min": 0,
-      "max": 1,
-      "step": 0.05
+    "cron": {
+        "description": "检查周期",
+        "type": "string",
+        "default": "0 */6 * * *",
+        "hint": "五段式 cron，默认每 6 小时一次。任务会出现在面板的定时任务页：有监控项时自动创建，清空监控项后自动撤掉，改动将在插件重载或保存监控项后按此处配置重置。监控项在插件详情页的「Watchdoc 配置」页面里添加"
     },
-    "hint": "背景图的不透明度（0 完全透明，1 完全不透明）；仅在配置了背景图时生效"
-  },
-  "page_background_blur": {
-    "description": "背景图模糊度",
-    "type": "int",
-    "default": 0,
-    "slider": {
-      "min": 0,
-      "max": 30,
-      "step": 1
+    "summary_provider": {
+        "description": "总结用模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则使用 AstrBot 的默认对话模型"
     },
-    "hint": "背景图的模糊半径（像素）；仅在配置了背景图时生效"
-  }
+    "enable_log_summary": {
+        "description": "独立日志摘要",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后，除了按人格生成的推送总结，Watchdoc 会额外用「全文 diff」（含未变动部分的完整 diff，不夹带任何会话人格或历史）调一次 AI，生成一句话日志摘要，展示在变更记录里。关闭时变更记录直接复用任意一个会话的推送总结。注意：开启会多消耗一次模型调用"
+    },
+    "log_summary_provider": {
+        "description": "日志摘要模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "condition": {"enable_log_summary": true},
+        "hint": "留空则使用 AstrBot 的默认对话模型；也可指定一个更轻量的模型专门出日志摘要"
+    },
+    "max_history": {
+        "description": "变更记录保留条数",
+        "type": "int",
+        "default": 50,
+        "min": 1,
+        "max": 500,
+        "hint": "超过后最旧的记录自动删除"
+    },
+    "use_session_persona": {
+        "description": "带上会话人格",
+        "type": "bool",
+        "default": true,
+        "hint": "按每个推送会话当前生效的人格生成总结；人格相同的会话共用一份。关闭后所有会话共用一份不含人格的总结"
+    },
+    "livingmemory_top_k": {
+        "description": "LivingMemory 召回记忆条数",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "max": 50,
+        "hint": "设为 0 关闭长期记忆参考（默认值）；大于 0 时，Watchdoc 总结文档变更时会从 LivingMemory 召回最近 N 条相关记忆作为上下文（N 即此处数值）。需已安装并启用 LivingMemory 插件；能否召回还取决于 LivingMemory 自己的作用域与白名单设置。"
+    },
+    "agent_max_steps": {
+        "description": "Agent 最大轮次",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "hint": "设为 0 关闭 Agent 循环（默认）；>0 时启用，达到上限 AstrBot 会拔掉工具让模型收尾。设为 16 及以上还会在用到 80% / 90% / 95% 时提前追加收尾提醒"
+    },
+    "history_rounds": {
+        "description": "参考会话对话历史轮数",
+        "type": "int",
+        "default": 0,
+        "min": -1,
+        "hint": "0=关闭历史参考（按人格分组共用一份总结）；-1=不限制轮数（取全部对话）；>0=取最近 N 轮（每轮约含一条用户与一条助手消息，即取最近 2N 条消息）"
+    },
+    "ignore_patterns": {
+        "description": "全局忽略规则",
+        "type": "list",
+        "default": [],
+        "hint": "正则表达式：在归一化阶段从文本中删除匹配内容。仅在确认页面存在动态噪音时添加"
+    },
+    "proxy_url": {
+        "description": "代理地址",
+        "type": "string",
+        "default": "",
+        "hint": "抓取页面时使用的代理（http(s)），如 http://127.0.0.1:7890；也可只填 host:port（如 127.0.0.1:7890），会自动补 http://。留空则沿用系统 http_proxy/https_proxy，否则直连；代理不可用自动回退直连"
+    },
+    "page_background": {
+        "description": "配置页背景图",
+        "type": "file",
+        "file_types": ["png", "jpg", "jpeg", "webp"],
+        "default": [],
+        "hint": "为 Watchdoc 配置页设置背景图；留空则不显示背景。仅支持单张图片，建议控制在数 MB 内，过大将拖慢页面加载"
+    },
+    "page_background_opacity": {
+        "description": "背景图不透明度",
+        "type": "float",
+        "default": 0.2,
+        "slider": {"min": 0, "max": 1, "step": 0.05},
+        "hint": "背景图的不透明度（0 完全透明，1 完全不透明）；仅在配置了背景图时生效"
+    },
+    "page_background_blur": {
+        "description": "背景图模糊度",
+        "type": "int",
+        "default": 0,
+        "slider": {"min": 0, "max": 30, "step": 1},
+        "hint": "背景图的模糊半径（像素）；仅在配置了背景图时生效"
+    },
+    "send_meme": {
+        "description": "总结后发送表情包",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后，Watchdoc 每次推送文档变更总结时，会按 meme_manager 的配置额外发一张表情包（需已安装并启用 meme_manager，且其已开启表情包选图功能）。注意：表情包不一定每次都发——是否实际发送还取决于 meme_manager 的发送概率与选图结果。"
+    }
 }

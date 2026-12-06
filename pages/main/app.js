@@ -45,6 +45,11 @@ const el = {
   mdToggle: document.getElementById("md-view-toggle"),
   mdViewDoc: document.getElementById("md-view-doc"),
   mdViewSource: document.getElementById("md-view-source"),
+  chTarget: document.getElementById("ch-target"),
+  chRefresh: document.getElementById("ch-refresh"),
+  chStatus: document.getElementById("ch-status"),
+  chList: document.getElementById("ch-list"),
+  chMore: document.getElementById("ch-more"),
 };
 
 let targets = [];
@@ -82,6 +87,13 @@ let currentIsMarkdown = false;
 let currentMarkdown = "";
 // Markdown 源预览视图："doc"=技术文档渲染视图（默认），"source"=将被监控的原文
 let mdView = "doc";
+
+// 变更记录标签页状态：首次切到该 tab 才懒加载；刷新 / 改筛选则重置重拉
+let changelogLoaded = false;
+let changelogOffset = 0;
+let changelogTotal = 0;
+let changelogLoading = false;
+const CHANGELOG_LIMIT = 20;
 
 // 与后端 fetch.is_markdown_url 对齐：去掉片段/查询串、去末尾斜杠后看是否以 .md 结尾
 function isMarkdownUrl(url) {
@@ -1039,6 +1051,43 @@ function setStatus(text, type) {
   el.status.className = type ? `status ${type}` : "status";
 }
 
+// 复制到剪贴板：iframe 内 navigator.clipboard 可能受限或挂起（页面未聚焦时
+// writeText 的 promise 既不 resolve 也不 reject），故加超时，超时就走 execCommand 回退，
+// 保证 copyText 一定能返回结果、不会被卡住。
+async function copyText(text) {
+  const withTimeout = (p, ms) =>
+    Promise.race([
+      p,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("clipboard timeout")), ms)),
+    ]);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await withTimeout(navigator.clipboard.writeText(text), 800);
+      return true;
+    }
+  } catch (e) {
+    // 落到下面的回退路径
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, ta.value.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+// 注：复制反馈不再使用浮层弹窗（showToast 已移除），改为按钮内联反馈，见下方 copy 处理器。
+
 // 删除确认模态框：页面内自建 UI，不依赖原生 confirm（沙箱 iframe 无 allow-modals，会被拦截）。
 // 每次打开时绑定确定/取消/背景点击/ESC 监听，关闭时一并解绑，避免监听器泄漏
 function openConfirm(message, onConfirm) {
@@ -1364,6 +1413,426 @@ async function loadTargets() {
   renderList();
 }
 
+/* ---------- 变更记录标签页 ---------- */
+
+function setChStatus(text, kind) {
+  el.chStatus.textContent = text || "";
+  el.chStatus.className = "status" + (kind ? " " + kind : "");
+}
+
+function renderChangelogEmpty() {
+  const p = document.createElement("p");
+  p.className = "ch-empty";
+  p.textContent = "暂无变更记录。Watchdoc 检测到文档变化并推送后，这里会按时间线展示。";
+  el.chList.replaceChildren(p);
+}
+
+function renderChangelogFail() {
+  const p = document.createElement("p");
+  p.className = "ch-fail";
+  p.textContent = "加载失败，请刷新重试。";
+  el.chList.replaceChildren(p);
+}
+
+// diff 逐行着色：新增行浅绿、删除行浅红，上下文行原样；用 textContent 防 XSS
+function renderDiff(text) {
+  const pre = document.createElement("pre");
+  pre.className = "diff";
+  pre.hidden = true; // 默认收起，点文档名再展开
+  let oldNo = 0;
+  let newNo = 0;
+  let prevOldEnd = null; // 上一个 hunk 结束时的旧行号，用于算出省略行数
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === "") continue; // 末尾空行等
+    if (line.startsWith("--- ") || line.startsWith("+++ ")) continue; // 文件头不显示
+
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      const os = parseInt(hunk[1], 10);
+      const oc = hunk[2] ? parseInt(hunk[2], 10) : 1;
+      const ns = parseInt(hunk[3], 10);
+      const nc = hunk[4] ? parseInt(hunk[4], 10) : 1;
+      // hunk 之间有未展示的未变更行 → 用分隔行提示，替代原始 @@ 头
+      if (prevOldEnd !== null && os > prevOldEnd + 1) {
+        const sep = document.createElement("span");
+        sep.className = "diff-sep";
+        sep.textContent = `⋯ 中间省略 ${os - prevOldEnd - 1} 行 ⋯`;
+        pre.appendChild(sep);
+      } else if (prevOldEnd === null && os > 1) {
+        const sep = document.createElement("span");
+        sep.className = "diff-sep";
+        sep.textContent = `⋯ 开头省略 ${os - 1} 行 ⋯`;
+        pre.appendChild(sep);
+      }
+      oldNo = os;
+      newNo = ns;
+      prevOldEnd = os + oc - 1;
+      continue;
+    }
+
+    const p = line.charAt(0);
+    let cls = "ctx";
+    let o = "";
+    let n = "";
+    if (p === " ") {
+      cls = "ctx";
+      o = oldNo;
+      n = newNo;
+      oldNo++;
+      newNo++;
+    } else if (p === "-") {
+      cls = "del";
+      o = oldNo;
+      n = "";
+      oldNo++;
+    } else if (p === "+") {
+      cls = "add";
+      o = "";
+      n = newNo;
+      newNo++;
+    } else {
+      cls = "ctx";
+      o = oldNo;
+      n = newNo;
+      oldNo++;
+      newNo++;
+    }
+    const row = document.createElement("span");
+    row.className = `diff-line ${cls}`;
+    const g = document.createElement("span");
+    g.className = "diff-gutter";
+    g.textContent = `${String(o).padStart(6)} ${String(n).padStart(6)}  `;
+    const c = document.createElement("span");
+    c.className = "diff-content";
+    c.textContent = line;
+    row.append(g, c);
+    pre.appendChild(row);
+  }
+  return pre;
+}
+
+// 从 unified diff 反推「变更前 / 变更后」文本（仅变更片段，含上下文行）。
+// diff 由 difflib.unified_diff(n=2) 生成：空格=上下文、- =删除、+ =新增，
+// 其余（@@ hunk 头、--- / +++ 文件头）是元信息，不参与复原。
+// 后端只存档 diff、不存全文，因此这里从 diff 直接复原，对所有历史记录都生效。
+function splitBeforeAfter(diff) {
+  if (!diff) return { before: "", after: "" };
+  const before = [];
+  const after = [];
+  for (const raw of diff.split("\n")) {
+    if (raw === "") continue; // 末尾空行
+    if (raw.startsWith("--- ") || raw.startsWith("+++ ")) continue; // 文件头（非变更内容）
+    const p = raw.charAt(0);
+    if (p !== " " && p !== "-" && p !== "+") continue; // 跳过 @@ hunk 头
+    const body = raw.slice(1);
+    if (p === " " || p === "-") before.push(body);
+    if (p === " " || p === "+") after.push(body);
+  }
+  return { before: before.join("\n"), after: after.join("\n") };
+}
+
+function makeOrigBlock(label, text) {
+  const block = document.createElement("div");
+  block.className = "orig-block";
+  const l = document.createElement("div");
+  l.className = "orig-label";
+  l.textContent = label;
+  const pre = document.createElement("pre");
+  pre.className = "orig-text";
+  pre.textContent = text || "（无内容）";
+  block.append(l, pre);
+  return block;
+}
+
+function renderDoc(d) {
+  const wrap = document.createElement("div");
+  wrap.className = "record-doc";
+  const name = document.createElement("div");
+  name.className = "record-doc-name";
+  name.textContent = d.name || d.url || "(未命名文档)";
+  name.style.cursor = "pointer";
+  name.title = "点击展开 / 收起";
+  name.setAttribute("role", "button");
+  name.setAttribute("tabindex", "0");
+  name.setAttribute("aria-expanded", "false");
+  // 可展开提示：文档名前的箭头，展开时旋转；纯 CSS，无额外图标依赖
+  const caret = document.createElement("span");
+  caret.className = "doc-caret";
+  caret.setAttribute("aria-hidden", "true");
+  name.prepend(caret);
+  wrap.appendChild(name);
+
+  if (d.url) {
+    // iframe 内 <a target="_blank"> 无法跳转，改为点击复制链接 + 右上角通知
+    const url = document.createElement("button");
+    url.type = "button";
+    url.className = "record-doc-url";
+    url.textContent = d.url;
+    url.title = "点击复制链接";
+    url.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const ok = await copyText(d.url);
+      // 不新增浮层弹窗：直接在按钮上做内联反馈，1.5s 后还原为链接地址。
+      // 顶栏右侧的通知能力插件页 bridge 无法调用，故用页内轻量提示替代。
+      url.textContent = ok ? "已复制 ✓" : "复制失败，请手动复制";
+      url.classList.toggle("copied", ok);
+      url.classList.toggle("copy-fail", !ok);
+      setTimeout(() => {
+        url.textContent = d.url;
+        url.classList.remove("copied", "copy-fail");
+      }, 1500);
+    });
+    wrap.appendChild(url);
+  }
+
+  if (d.diff) {
+    const detail = document.createElement("div");
+    detail.className = "record-doc-detail";
+    const inner = document.createElement("div");
+    inner.className = "record-doc-detail-inner";
+    detail.appendChild(inner);
+
+    // Diff / 前后原文 视图切换
+    const toggle = document.createElement("div");
+    toggle.className = "doc-view-toggle";
+    const btnDiff = document.createElement("button");
+    btnDiff.type = "button";
+    btnDiff.className = "doc-view-btn active";
+    btnDiff.textContent = "Diff";
+    btnDiff.dataset.view = "diff";
+    const btnOrig = document.createElement("button");
+    btnOrig.type = "button";
+    btnOrig.className = "doc-view-btn";
+    btnOrig.textContent = "前后原文";
+    btnOrig.dataset.view = "orig";
+    toggle.append(btnDiff, btnOrig);
+
+    const diffView = renderDiff(d.diff);
+    diffView.classList.add("doc-view");
+    diffView.dataset.view = "diff";
+    diffView.hidden = false; // 默认激活 Diff 视图
+
+    const origView = document.createElement("div");
+    origView.className = "doc-view orig-view";
+    origView.dataset.view = "orig";
+    origView.hidden = true;
+    const { before, after } = splitBeforeAfter(d.diff);
+    origView.appendChild(makeOrigBlock("变更前", before));
+    origView.appendChild(makeOrigBlock("变更后", after));
+
+    function switchView(v) {
+      toggle
+        .querySelectorAll(".doc-view-btn")
+        .forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+      diffView.hidden = v !== "diff";
+      origView.hidden = v !== "orig";
+    }
+    toggle.addEventListener("click", (e) => {
+      const b = e.target.closest(".doc-view-btn");
+      if (b) switchView(b.dataset.view);
+    });
+
+    inner.append(toggle, diffView, origView);
+
+    let expanded = false;
+    const setExpanded = (v) => {
+      expanded = v;
+      wrap.classList.toggle("open", v);
+      name.setAttribute("aria-expanded", String(v));
+    };
+    name.addEventListener("click", () => setExpanded(!expanded));
+    name.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        setExpanded(!expanded);
+      }
+    });
+
+    wrap.appendChild(detail);
+  }
+  return wrap;
+}
+
+// 变更记录里的摘要：开启「生成独立日志摘要」时优先展示 log_summary，
+// 否则回退到任意一个会话的推送总结（r.summary）。两者都做超长折叠，
+// 折叠态用 -webkit-line-clamp，点「展开/收起」切换；仅在内容溢出时才显示按钮。
+// tag 标出摘要来源（日志摘要 / AI 总结），让两种摘要一眼可辨。
+function renderSummary(text, label) {
+  const wrap = document.createElement("div");
+  wrap.className = "record-summary";
+
+  if (label) {
+    const tag = document.createElement("span");
+    tag.className = "summary-tag";
+    tag.textContent = label;
+    wrap.appendChild(tag);
+  }
+
+  const p = document.createElement("p");
+  p.className = "record-summary-text collapsed";
+  p.textContent = text;
+  wrap.appendChild(p);
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "summary-toggle";
+  toggle.textContent = "展开";
+  toggle.hidden = true; // 默认隐藏，测量到溢出再显示
+  wrap.appendChild(toggle);
+
+  // -webkit-line-clamp 的溢出是「伪溢出」：被裁切后 scrollHeight 仍等于 clientHeight，
+  // 因此不能直接用 scrollHeight-clientHeight 判断是否超长。改为：临时摘掉 .collapsed
+  // 量出完整内容高度，再重新 clamp 量出折叠后高度，二者之差即为被裁掉的部分。
+  // 两次改 class 在同一帧同步完成、中间不重绘，用户看不到展开又收起的闪动。
+  const measure = () => {
+    p.classList.remove("collapsed");
+    const full = p.scrollHeight;
+    p.classList.add("collapsed");
+    const clamped = p.clientHeight;
+    if (full - clamped > 1) toggle.hidden = false;
+  };
+  requestAnimationFrame(() => requestAnimationFrame(measure));
+  // 安全网：若卡片先在隐藏面板里渲染、面板显示后才真正 layout，首轮测量可能拿到 0 高度，
+  // 导致长摘要误判为「不溢出」而不显示展开按钮。用 ResizeObserver 在元素有真实尺寸时再测一次。
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => {
+      if (p.clientHeight > 0) {
+        measure();
+        ro.disconnect();
+      }
+    });
+    ro.observe(p);
+  }
+
+  toggle.addEventListener("click", () => {
+    const collapsed = p.classList.toggle("collapsed");
+    toggle.textContent = collapsed ? "展开" : "收起";
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+  });
+  toggle.setAttribute("aria-expanded", "false");
+
+  return wrap;
+}
+
+function renderRecord(r) {
+  const card = document.createElement("article");
+  card.className = "record-card";
+
+  const head = document.createElement("div");
+  head.className = "record-head";
+  const target = document.createElement("span");
+  target.className = "record-target";
+  target.textContent = r.target_name || r.target_id || "未命名监控项";
+  const time = document.createElement("span");
+  time.className = "record-time";
+  time.textContent = r.time || "";
+  head.append(target, time);
+  card.appendChild(head);
+
+  // 优先日志摘要；无则回退普通推送总结。没有任一项则不渲染摘要块。
+  const logText = r.log_summary || r.summary || "";
+  if (logText) {
+    const label = r.log_summary ? "日志摘要" : r.summary ? "AI 总结" : "";
+    card.appendChild(renderSummary(logText, label));
+  }
+  if (r.docs && r.docs.length) {
+    const docs = document.createElement("div");
+    docs.className = "record-docs";
+    r.docs.forEach((d) => docs.appendChild(renderDoc(d)));
+    card.appendChild(docs);
+  }
+  return card;
+}
+
+async function fillChangelogTargetFilter() {
+  try {
+    const raw = await bridge.apiGet("targets");
+    const payload = raw?.targets ? raw : raw?.data || raw;
+    const items = payload?.targets || [];
+    const current = el.chTarget.value;
+    el.chTarget.replaceChildren();
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = "全部监控项";
+    el.chTarget.appendChild(all);
+    items.forEach((t) => {
+      const opt = document.createElement("option");
+      opt.value = t.id != null ? String(t.id) : "";
+      opt.textContent = t.name || t.id || "(未命名)";
+      el.chTarget.appendChild(opt);
+    });
+    if (current) el.chTarget.value = current;
+  } catch (e) {
+    console.warn("加载监控项筛选失败:", e);
+  }
+}
+
+async function loadChangelog(reset) {
+  if (changelogLoading) return;
+  if (reset) {
+    changelogOffset = 0;
+    el.chList.replaceChildren();
+    el.chMore.hidden = true;
+  }
+  changelogLoading = true;
+  setChStatus("加载中…", "");
+  try {
+    const target = el.chTarget.value || "";
+    if (reset) await fillChangelogTargetFilter();
+    const raw = await bridge.apiGet("history", {
+      target,
+      limit: CHANGELOG_LIMIT,
+      offset: changelogOffset,
+    });
+    const payload = raw?.records ? raw : raw?.data || raw;
+    const records = payload?.records || [];
+    changelogTotal = payload?.total ?? records.length;
+    if (changelogOffset === 0 && records.length === 0) {
+      renderChangelogEmpty();
+    } else {
+      records.forEach((r) => el.chList.appendChild(renderRecord(r)));
+    }
+    changelogOffset += records.length;
+    el.chMore.hidden = changelogOffset >= changelogTotal;
+    setChStatus(
+      records.length === 0 && changelogOffset === 0
+        ? ""
+        : `共 ${changelogTotal} 条`,
+      records.length === 0 && changelogOffset === 0 ? "" : "success",
+    );
+    changelogLoaded = true;
+  } catch (e) {
+    setChStatus(`加载失败：${e.message}`, "error");
+    if (changelogOffset === 0) renderChangelogFail();
+  } finally {
+    changelogLoading = false;
+  }
+}
+
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.tab === name);
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.hidden = p.dataset.panel !== name;
+  });
+  // 首次切到变更记录才拉数据，避免进入页面就打接口
+  if (name === "changelog" && !changelogLoaded) {
+    loadChangelog(true);
+  }
+}
+
+function initTabs() {
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.addEventListener("click", () => switchTab(t.dataset.tab));
+  });
+  el.chRefresh.addEventListener("click", () => loadChangelog(true));
+  el.chTarget.addEventListener("change", () => loadChangelog(true));
+  el.chMore.addEventListener("click", () => loadChangelog(false));
+}
+
 // 配置页背景图：仅当配置了背景图时才注入并淡入；未配置则保持默认主题底色。
 // 与 TTS Enhancer 同款实现：预加载图片、解码完成后再提升透明度，避免半图闪烁。
 async function applyPageBackground() {
@@ -1406,6 +1875,7 @@ try {
   // 兜底已经把页面露出来了，就别再用空状态盖掉那行超时提示
   if (!bootTimedOut) document.documentElement.removeAttribute("data-booting");
   applyPageBackground();
+  initTabs();
   await Promise.all([loadTargets(), loadSessions()]);
 } catch (error) {
   clearTimeout(bootTimer);

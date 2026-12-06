@@ -2,7 +2,7 @@
 // 覆盖三类官方 .md 源写法、围栏属性容忍、非法 src 回落。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderMarkdown } from "../pages/designer/mdrender.js";
+import { renderMarkdown } from "../pages/main/mdrender.js";
 
 test("围栏 language 后带属性时仍提取语言", () => {
   const html = renderMarkdown("```python theme={null}\nprint(1)\n```");

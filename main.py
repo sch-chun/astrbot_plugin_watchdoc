@@ -41,7 +41,15 @@ from .src.constants import (
     TOOL_READ_DEFAULT_LINES,
 )
 from .src.livingmemory_bridge import LivingMemoryBridge
-from .src.text import build_doc_slug_map, digest, make_diff, normalize, safe_name
+from .src.meme_bridge import MemeBridge
+from .src.text import (
+    build_doc_slug_map,
+    digest,
+    make_diff,
+    make_full_diff,
+    normalize,
+    safe_name,
+)
 
 NO_RUN_MESSAGE = "当前没有正在处理的文档变更。"
 
@@ -182,6 +190,7 @@ class WatchdocPlugin(Star):
         self.context = context
         self.config = config if config is not None else {}
         self._lm_bridge = LivingMemoryBridge(self.context)
+        self._meme_bridge = MemeBridge(self.context)
         self.data_dir = Path(get_astrbot_plugin_data_path()) / PLUGIN_NAME
         self.snapshot_dir = self.data_dir / "snapshots"
         self.history_dir = self.data_dir / "history"
@@ -213,6 +222,12 @@ class WatchdocPlugin(Star):
             self._api_page_background,
             ["GET"],
             "获取配置页背景图",
+        )
+        self.context.register_web_api(
+            f"/{PLUGIN_NAME}/history",
+            self._api_history,
+            ["GET"],
+            "列出文档变更记录",
         )
 
     async def initialize(self) -> None:
@@ -426,6 +441,9 @@ class WatchdocPlugin(Star):
                     "before": previous,
                     "after": current,
                     "diff": diff,
+                    # 全文 diff（含未变动部分）给日志摘要用：让模型看到完整上下文，
+                    # 而不是 make_diff 的 n=2 片段。仅当开启日志摘要时才真正送进模型。
+                    "full_diff": make_full_diff(previous, current),
                 }
             )
 
@@ -504,7 +522,22 @@ class WatchdocPlugin(Star):
                 )
                 deliveries.append((summary_text, group["umos"]))
 
-        self._archive(target, change, deliveries)
+        # 独立日志摘要：开启时额外调一次 AI，只传全文 diff、不带任何人格/历史，
+        # 产出一句话日志摘要用于变更记录展示。失败不影响主总结与推送。
+        log_summary = ""
+        if self.config.get("enable_log_summary", False):
+            try:
+                log_summary = await self._make_log_summary(target, change)
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"[watchdoc] 生成日志摘要失败，跳过: {exc}")
+                log_summary = ""
+
+        # 变更记录保存条数：配置项 max_history（默认回退到内置上限），避免无限增长
+        raw_max = self.config.get("max_history")
+        max_history = int(raw_max) if raw_max else 0
+        self._archive(
+            target, change, deliveries, log_summary=log_summary, max_history=max_history
+        )
         await self._notify(target, change, deliveries)
         logger.info(
             f"[watchdoc] {tid} 检测到 {len(changed)} 篇文档变更并已推送"
@@ -577,7 +610,9 @@ class WatchdocPlugin(Star):
         Returns:
             默认指令文本，随 agent 模式切换。
         """
-        return summary.default_instruction(bool(self.config.get("agent_mode", False)))
+        return summary.default_instruction(
+            (int(self.config.get("agent_max_steps") or 0)) > 0
+        )
 
     async def _api_save_targets(self):
         """Page 保存监控项。"""
@@ -718,6 +753,45 @@ class WatchdocPlugin(Star):
                 f"探测失败：{type(exc).__name__}: {exc}", status_code=502
             )
 
+    async def _api_history(self):
+        """列出文档变更记录（按时间倒序），支持按监控项过滤与分页。
+
+        供配置页「变更记录」标签页读取。target_name 优先用当前监控项（KV）名字
+        覆盖索引内存储的名字，避免监控项改名 / 删除后记录无主、显示错位。
+        """
+        target = (request.query.get("target", "") or "").strip()
+        try:
+            limit_raw = (request.query.get("limit", "") or "").strip()
+            limit = int(limit_raw) if limit_raw else None
+        except ValueError:
+            limit = None
+        try:
+            offset = int((request.query.get("offset", "") or "").strip() or 0)
+        except ValueError:
+            offset = 0
+        records, total = storage.list_history(
+            self.history_dir,
+            target_filter=target or None,
+            limit=limit,
+            offset=offset,
+        )
+        # target_name 优先用当前监控项名字覆盖索引内存储的名字
+        if records:
+            try:
+                targets = await self._load_targets()
+            except Exception:  # noqa: BLE001
+                targets = []
+            name_by_folder = {
+                safe_name(str(t.get("id") or "")): str(t.get("name") or "")
+                for t in targets
+            }
+            for rec in records:
+                folder = safe_name(rec.get("target_id") or "")
+                name = name_by_folder.get(folder)
+                if name:
+                    rec["target_name"] = name
+        return json_response({"records": records, "total": total})
+
     def _normalize(self, text: str, target: dict) -> str:
         """归一化文本以消除无意义差异。
 
@@ -747,13 +821,30 @@ class WatchdocPlugin(Star):
         Returns:
             总结文本。
         """
-        if self.config.get("agent_mode", False) and group["umos"]:
+        if (int(self.config.get("agent_max_steps") or 0)) > 0 and group["umos"]:
             try:
                 return await self._summarize_with_agent(target, change, group, history)
             except Exception as exc:  # noqa: BLE001
                 # agent 跑挂不能吞掉这次变更，退回单次调用保证仍有总结
                 logger.error(f"[watchdoc] agent 总结失败，退回单次调用: {exc}")
         return await self._summarize(target, change["docs"], group["prompt"], history)
+
+    async def _make_log_summary(self, target: dict, change: dict) -> str:
+        """生成一句话日志摘要，仅用全文 diff，不夹带人格/历史。
+
+        供变更记录展示；即使推送会话为空也会生成并存档。
+
+        Args:
+            target: 监控项配置。
+            change: 含 docs 的变更数据（每篇文档需含 full_diff）。
+
+        Returns:
+            日志摘要文本；无可用模型或调用失败时返回空串。
+        """
+        provider = summary.get_provider(
+            self.context, str(self.config.get("log_summary_provider") or "")
+        )
+        return await summary.summarize_log(provider, target, change["docs"])
 
     async def _summarize_with_agent(
         self, target: dict, change: dict, group: dict, history: str = ""
@@ -1037,6 +1128,13 @@ class WatchdocPlugin(Star):
                     await self._append_history(umo, str(title), doc_lines, text)
                 except Exception as exc:  # noqa: BLE001
                     logger.error(f"[watchdoc] 追加 {umo} 会话历史失败: {exc}")
+                # 总结推送成功后，按 meme_manager 配置追加一张表情包（独立消息）。
+                # 单会话表情发送失败不影响其余会话与历史落盘。
+                if self.config.get("send_meme"):
+                    try:
+                        await self._meme_bridge.send_meme(summary_text=text, umo=umo)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error(f"[watchdoc] 发送表情包失败: {exc}")
 
         if not pushed:
             logger.warning(f"[watchdoc] 未配置推送会话，结果仅落盘：{title}")
@@ -1095,7 +1193,12 @@ class WatchdocPlugin(Star):
         await storage.append_to_history(self.context, umo, title, url, text)
 
     def _archive(
-        self, target: dict, change: dict, deliveries: list[tuple[str, list[str]]]
+        self,
+        target: dict,
+        change: dict,
+        deliveries: list[tuple[str, list[str]]],
+        log_summary: str = "",
+        max_history: int = 0,
     ) -> None:
         """把本次变更存档到插件数据目录。
 
@@ -1103,8 +1206,18 @@ class WatchdocPlugin(Star):
             target: 监控项配置。
             change: 含 docs 的变更数据。
             deliveries: (总结, 会话列表) 的列表。
+            log_summary: 独立日志摘要（开启「生成独立日志摘要」时才有），
+                为空字符串表示未生成。
+            max_history: 每个监控项保留的变更记录条数；0 表示使用内置默认上限。
         """
-        storage.archive(self.history_dir, target, change, deliveries)
+        storage.archive(
+            self.history_dir,
+            target,
+            change,
+            deliveries,
+            log_summary=log_summary,
+            max_history=max_history,
+        )
 
     async def _format_list(self) -> str:
         """生成监控项清单文本。

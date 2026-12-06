@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,9 @@ from astrbot.api.star import Context
 
 from .constants import MAX_HISTORY_PER_TARGET
 from .text import build_doc_slug_map, safe_name
+
+# 每个监控项存档文件夹内的结构化索引文件名；列表接口直接读它，避免每次解析 .md。
+INDEX_FILE_NAME = "index.json"
 
 
 async def append_to_history(
@@ -145,6 +149,8 @@ def archive(
     target: dict,
     change: dict,
     deliveries: list[tuple[str, list[str]]],
+    log_summary: str = "",
+    max_history: int = 0,
 ) -> None:
     """把本次变更存档到插件数据目录。
 
@@ -153,7 +159,13 @@ def archive(
         target: 监控项配置。
         change: 含 docs 的变更数据。
         deliveries: (总结, 会话列表) 的列表，多份时只存档第一份。
+        log_summary: 独立日志摘要（开启「生成独立日志摘要」时才有），
+            为空字符串表示未生成。
+        max_history: 每个监控项保留的变更记录条数；<=0 时使用内置默认上限
+            ``MAX_HISTORY_PER_TARGET``，便于调用方省略该参数。
     """
+    # 记录条数上限：优先用配置项 max_history，未配置/非法时回退内置默认上限
+    eff_max = max_history if max_history and max_history > 0 else MAX_HISTORY_PER_TARGET
     docs = change.get("docs") or []
     summary = deliveries[0][0] if deliveries else ""
     # 多份总结只在文风上有差别，变更事实一致，因此只留一份并标注份数
@@ -165,19 +177,196 @@ def archive(
         f"```diff\n{d.get('diff') or ''}\n```\n\n"
         for d in docs
     )
+    # 日志摘要作为独立段落附在末尾（在「变化文档」之后），不影响上面
+    # 「## AI 总结 … ## 变化文档」之间的 summary 切片解析；旧 .md 重建时
+    # 也只多认一个尾部段落。
+    log_section = ""
+    if log_summary:
+        log_section = f"## 日志摘要\n\n{log_summary}\n\n"
     folder = history_dir / safe_name(str(target.get("id") or "target"))
     folder.mkdir(parents=True, exist_ok=True)
     # 文件名带微秒：秒级精度会让同一秒内的多次变更互相覆盖
-    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
+    now = datetime.now().astimezone()
+    stamp = now.strftime("%Y%m%d-%H%M%S-%f")
     (folder / f"{stamp}.md").write_text(
         f"# {target.get('name') or target.get('id')}\n\n"
-        f"- 时间: {datetime.now().astimezone():%Y-%m-%d %H:%M:%S}\n"
+        f"- 时间: {now:%Y-%m-%d %H:%M:%S}\n"
         f"{persona_note}\n"
         f"## AI 总结\n\n{summary}\n\n"
-        f"## 变化文档（{len(docs)} 篇）\n\n{doc_blocks}",
+        f"## 变化文档（{len(docs)} 篇）\n\n{doc_blocks}"
+        f"{log_section}",
         encoding="utf-8",
     )
     # 页面选择器失效时可能每次都判定为变更，限制存档数量避免无限增长
     files = sorted(folder.glob("*.md"))
-    for old in files[:-MAX_HISTORY_PER_TARGET]:
+    for old in files[:-eff_max]:
         old.unlink(missing_ok=True)
+    # 同步维护结构化索引 index.json，供列表接口 O(1) 读取并支持分页。
+    # 仅在索引已存在时追加；存量文件夹（无 index.json）由 read_index 在列表
+    # 接口首次访问时从 .md 重建并写回，这里不重建以免与刚写的 .md 重复计入。
+    update_index(
+        folder,
+        {
+            "id": stamp,
+            "target_id": str(target.get("id") or "target"),
+            "target_name": str(target.get("name") or target.get("id") or "target"),
+            "time": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "summary": summary,
+            "log_summary": log_summary,
+            "doc_count": len(docs),
+            "docs": [
+                {
+                    "name": d.get("name") or "",
+                    "url": d.get("url") or "",
+                    "diff": d.get("diff") or "",
+                }
+                for d in docs
+            ],
+        },
+        eff_max,
+    )
+
+
+# 存量 .md 重建索引用的轻量解析：仅取列表接口需要的字段，不做严格校验。
+_TIME_RE = re.compile(r"^- 时间:\s*(.+)$", re.MULTILINE)
+_TITLE_RE = re.compile(r"^#\s+(.+)$", re.MULTILINE)
+# 每个变化文档块：### 名称 → - 地址: url → 空行 → ```diff ... ```
+_DOC_BLOCK_RE = re.compile(
+    r"###\s+(?P<name>.+?)\s*\n- 地址:\s*(?P<url>\S+)\s*\n*```diff\n(?P<diff>.*?)```",
+    re.DOTALL,
+)
+
+
+def _parse_record_md(md_path: Path, folder_name: str) -> dict | None:
+    """从单个存档 .md 解析出结构化记录，解析失败返回 None。"""
+    try:
+        text = md_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    time_m = _TIME_RE.search(text)
+    title_m = _TITLE_RE.search(text)
+    summary = ""
+    if "## AI 总结" in text and "## 变化文档" in text:
+        summary = text.split("## AI 总结", 1)[1].split("## 变化文档", 1)[0].strip()
+    # 日志摘要是 .md 末尾独立段落（在「变化文档」之后），直接取该标记之后的全部内容。
+    # 旧存档没有这个段落时返回空串，前端会回退显示普通总结。
+    log_summary = ""
+    if "## 日志摘要" in text:
+        log_summary = text.split("## 日志摘要", 1)[1].strip()
+    docs = [
+        {
+            "name": m.group("name").strip(),
+            "url": m.group("url").strip(),
+            "diff": m.group("diff").strip("\n"),
+        }
+        for m in _DOC_BLOCK_RE.finditer(text)
+    ]
+    return {
+        "id": md_path.stem,
+        "target_id": folder_name,
+        "target_name": title_m.group(1).strip() if title_m else folder_name,
+        "time": time_m.group(1).strip() if time_m else "",
+        "summary": summary,
+        "log_summary": log_summary,
+        "doc_count": len(docs),
+        "docs": docs,
+    }
+
+
+def rebuild_index(folder: Path) -> list[dict]:
+    """从文件夹内所有 .md 解析出结构化记录（存量文件夹无 index.json 时调用）。"""
+    records: list[dict] = []
+    try:
+        md_files = sorted(folder.glob("*.md"))
+    except OSError:
+        return records
+    for md in md_files:
+        rec = _parse_record_md(md, folder.name)
+        if rec is not None:
+            records.append(rec)
+    records.sort(key=lambda r: str(r.get("id", "")), reverse=True)
+    return records
+
+
+def _write_index_file(idx_path: Path, data: list[dict]) -> None:
+    """把索引列表写回 index.json（ensure_ascii=False 保留中文可读）。"""
+    idx_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def read_index(folder: Path) -> list[dict]:
+    """读取文件夹的结构化索引；缺失或损坏时由 .md 重建并写回。"""
+    idx_path = folder / INDEX_FILE_NAME
+    if idx_path.is_file():
+        try:
+            data = json.loads(idx_path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return data
+        except (ValueError, OSError):
+            pass
+    rebuilt = rebuild_index(folder)
+    if rebuilt:
+        _write_index_file(idx_path, rebuilt)
+    return rebuilt
+
+
+def update_index(folder: Path, entry: dict, max_len: int) -> None:
+    """把一条新记录追加进文件夹的 index.json 并裁剪到上限。
+
+    仅在 index.json 已存在时追加；存量文件夹（无 index.json）由 read_index
+    在列表接口首次访问时重建，这里不重建以免与刚写的 .md 重复计入。
+
+    Args:
+        folder: 目标存档文件夹。
+        entry: 单条结构化记录。
+        max_len: 单监控项保留的最大记录数。
+    """
+    idx_path = folder / INDEX_FILE_NAME
+    if not idx_path.is_file():
+        return
+    try:
+        data = json.loads(idx_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return
+    if not isinstance(data, list):
+        return
+    data.append(entry)
+    data.sort(key=lambda r: str(r.get("id", "")), reverse=True)
+    if len(data) > max_len:
+        data = data[:max_len]
+    _write_index_file(idx_path, data)
+
+
+def list_history(
+    history_dir: Path,
+    target_filter: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> tuple[list[dict], int]:
+    """列出文档变更记录，按时间倒序，支持按监控项过滤与分页。
+
+    Args:
+        history_dir: 存档根目录。
+        target_filter: 可选，监控项 id；命中其 safe_name 对应的文件夹。
+        limit: 可选，返回条数上限；None 表示不限制。
+        offset: 分页偏移，从 0 开始。
+
+    Returns:
+        (本页记录列表, 过滤后的总条数)。
+    """
+    records: list[dict] = []
+    if target_filter:
+        folder = history_dir / safe_name(target_filter)
+        if folder.is_dir():
+            records = list(read_index(folder))
+    elif history_dir.is_dir():
+        for folder in sorted(history_dir.iterdir()):
+            if folder.is_dir():
+                records.extend(read_index(folder))
+    # 跨文件夹统一按 id（时间戳，字典序即时间序）倒序
+    records.sort(key=lambda r: str(r.get("id", "")), reverse=True)
+    total = len(records)
+    if limit is not None and limit >= 0:
+        records = records[offset : offset + limit]
+    return records, total

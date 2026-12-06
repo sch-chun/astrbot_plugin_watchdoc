@@ -3,6 +3,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Runtime data (local AstrBot instance config / templates / temp)
+data/
+
 # Testing
 .pytest_cache/
 .pytest-tmp/
