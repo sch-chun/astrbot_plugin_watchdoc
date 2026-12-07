@@ -116,7 +116,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 | `history_rounds` | `0` | 参考会话对话历史轮数：`0`=关闭（按人格分组共用一份总结）；`-1`=不限制（取全部对话）；`>0`=取最近 N 轮（每轮约一条用户 + 一条助手，即最近 2N 条），附在 prompt 末尾以多命中提示缓存前缀 |
 | `ignore_patterns` | `[]` | 全局忽略规则（正则表达式，在归一化阶段从文本中删除匹配内容） |
 | `proxy_url` | 留空 | 代理地址（http(s)，如 `http://127.0.0.1:7890`）；留空直连，代理不可用自动回退直连 |
-| `send_meme` | `false` | 总结后按 meme_manager 的配置额外发一张表情包（需安装并启用 meme_manager 且开启其选图功能）；是否实际发送还取决于其发送概率与选图结果 |
+| `send_meme` | `false` | 总结后按 meme_manager 的配置额外发一张表情包（需安装并启用 meme_manager 且开启其选图功能）；是否实际发送还取决于其发送概率与选图结果；若 meme_manager 开启「仅通过工具发送表情」，此开关不会生效 |
 | `page_background` | 留空 | 配置页背景图（png/jpg/jpeg/webp，单张） |
 | `page_background_opacity` | `0.2` | 背景图不透明度（0–1），仅在配置背景图时生效 |
 | `page_background_blur` | `0` | 背景图模糊半径（像素），仅在配置背景图时生效 |

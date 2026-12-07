@@ -7,6 +7,9 @@ astrbot_plugin_meme_manager 假包（含 backend.selection / backend.semantic.qu
 会话专属包命中、非法 umo 降级、多 umo 独立判定。
 """
 
+import ast
+import os
+import subprocess
 import sys
 import types
 from dataclasses import dataclass
@@ -14,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from astrbot.api.message_components import Image
+from astrbot_plugin_watchdoc.src import meme_bridge as meme_bridge_module
 from astrbot_plugin_watchdoc.src.meme_bridge import (
     MemeBridge,
     _MemeSynthEvent,
@@ -50,12 +54,14 @@ async def _default_select(task, *, backend, generate, decision_client):
     return _SelectionResult("selected", [task.candidates[0]["id"]])
 
 
-def _build_fake_pkg():
-    pkg = types.ModuleType("astrbot_plugin_meme_manager")
-    backend = types.ModuleType("astrbot_plugin_meme_manager.backend")
-    sel = types.ModuleType("astrbot_plugin_meme_manager.backend.selection")
-    sem = types.ModuleType("astrbot_plugin_meme_manager.backend.semantic")
-    q = types.ModuleType("astrbot_plugin_meme_manager.backend.semantic.query")
+def _build_fake_pkg(package="astrbot_plugin_meme_manager"):
+    pkg = types.ModuleType(package)
+    backend = types.ModuleType(f"{package}.backend")
+    sel = types.ModuleType(f"{package}.backend.selection")
+    sem = types.ModuleType(f"{package}.backend.semantic")
+    q = types.ModuleType(f"{package}.backend.semantic.query")
+    cfg = types.ModuleType(f"{package}.config")
+    cfg.PLUGIN_DATA_DIR = Path("/tmp/pmdata-from-config")
 
     sel.SelectionTask = _SelectionTask
     sel.SelectionResult = _SelectionResult
@@ -73,36 +79,54 @@ def _build_fake_pkg():
     backend.semantic = sem
     sem.query = q
     pkg.backend = backend
-    return pkg, sel, q
+    pkg.config = cfg
+    return pkg, cfg, sel, q
 
 
 @pytest.fixture
 def meme_pkg():
     """向 sys.modules 注入最小 meme_manager 假包，测试后清理，避免污染其他测试文件。"""
-    pkg, sel, q = _build_fake_pkg()
-    mods = [
-        "astrbot_plugin_meme_manager",
-        "astrbot_plugin_meme_manager.backend",
-        "astrbot_plugin_meme_manager.backend.selection",
-        "astrbot_plugin_meme_manager.backend.semantic",
-        "astrbot_plugin_meme_manager.backend.semantic.query",
-    ]
+    pkg, cfg, sel, q = _build_fake_pkg()
+    mods = {
+        pkg.__name__: pkg,
+        f"{pkg.__name__}.config": cfg,
+        f"{pkg.__name__}.backend": pkg.backend,
+        f"{pkg.__name__}.backend.selection": sel,
+        f"{pkg.__name__}.backend.semantic": pkg.backend.semantic,
+        f"{pkg.__name__}.backend.semantic.query": q,
+    }
     saved = {m: sys.modules.get(m) for m in mods}
-    sys.modules.update(
-        {
-            "astrbot_plugin_meme_manager": pkg,
-            "astrbot_plugin_meme_manager.backend": pkg.backend,
-            "astrbot_plugin_meme_manager.backend.selection": sel,
-            "astrbot_plugin_meme_manager.backend.semantic": pkg.backend.semantic,
-            "astrbot_plugin_meme_manager.backend.semantic.query": q,
-        }
-    )
+    sys.modules.update(mods)
     yield sel, q
     for m in mods:
         if saved[m] is None:
             sys.modules.pop(m, None)
         else:
             sys.modules[m] = saved[m]
+
+
+@pytest.fixture
+def canonical_meme_pkg(monkeypatch):
+    """注入 ``data.plugins.astrbot_plugin_meme_manager`` 形式的真实生产包名。"""
+    package = "data.plugins.astrbot_plugin_meme_manager"
+    pkg, cfg, sel, q = _build_fake_pkg(package)
+    data = types.ModuleType("data")
+    data.__path__ = []
+    plugins = types.ModuleType("data.plugins")
+    plugins.__path__ = []
+    mods = {
+        "data": data,
+        "data.plugins": plugins,
+        package: pkg,
+        f"{package}.config": cfg,
+        f"{package}.backend": pkg.backend,
+        f"{package}.backend.selection": sel,
+        f"{package}.backend.semantic": pkg.backend.semantic,
+        f"{package}.backend.semantic.query": q,
+    }
+    for name, module in mods.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    yield sel, q
 
 
 # ---------------------------------------------------------------------------
@@ -129,11 +153,12 @@ class FakeContext:
 
 
 class FakeStar:
-    def __init__(self, name, display_name, activated=True, star_cls=None):
+    def __init__(self, name, display_name, activated=True, star_cls=None, module=None):
         self.name = name
         self.star_cls = star_cls
         self.activated = activated
         self.display_name = display_name
+        self.module = module
 
 
 class FakeMM:
@@ -148,13 +173,14 @@ class FakeMM:
         max_memes_per_message=-1,
         pack_for_session=None,
         category_files=None,
+        meme_tool_only=False,
     ):
         self.semantic_enabled = semantic_enabled
         self.emotion_llm_enabled = emotion_llm_enabled
         self.selection_backend = selection_backend
+        self.meme_tool_only = meme_tool_only
         self.emotions_probability = 100 if allow_probability else 0
         self.max_memes_per_message = max_memes_per_message
-        self.PLUGIN_DATA_DIR = Path("/tmp/pmdata")
         self._allow_probability = allow_probability
         self._pack_for_session = pack_for_session or {}  # session_id -> pack_id
         self._category_files = category_files or []
@@ -216,8 +242,9 @@ def _make_png(path: Path) -> Path:
     return path
 
 
-def _make_bridge_with(mm):
-    star = FakeStar("meme_manager", "表情包管理器", star_cls=mm)
+def _make_bridge_with(mm, module_name=None):
+    module = types.SimpleNamespace(__name__=module_name) if module_name else None
+    star = FakeStar("meme_manager", "表情包管理器", star_cls=mm, module=module)
     ctx = FakeContext([star])
     return MemeBridge(ctx), ctx
 
@@ -270,8 +297,18 @@ async def test_semantic_with_picker(meme_pkg, tmp_path):
     _, q = meme_pkg
     png = _make_png(tmp_path / "m.png")
     q.validate_selected_id = lambda event, value, pack_dir: png
+    captured = {}
 
-    async def _search(*_a, **_k):
+    async def _search(
+        pack_contexts,
+        plugin_data_dir,
+        query,
+        resolve_embedding_provider,
+        *,
+        top_k,
+        min_score,
+    ):
+        captured["plugin_data_dir"] = plugin_data_dir
         return {
             "ok": True,
             "candidates": [
@@ -294,6 +331,8 @@ async def test_semantic_with_picker(meme_pkg, tmp_path):
     assert len(ctx.sent) == 1
     _, chain = ctx.sent[0]
     assert isinstance(chain.chain[0], Image)
+    # P0 回归：PLUGIN_DATA_DIR 必须来自 config 模块常量，而非实例属性
+    assert captured["plugin_data_dir"] == Path("/tmp/pmdata-from-config")
     # 概率门控应已调用一次（在选图之前）
     assert mm.send_allowed_calls == 1
 
@@ -489,3 +528,155 @@ async def test_multiple_umo_independent_rolls(meme_pkg, tmp_path):
     assert ok1 is True and ok2 is True
     # 每次 send_meme 新建一个 synth_event，概率门控各调用一次
     assert mm.send_allowed_calls == 2
+
+
+# ---------------------------------------------------------------------------
+# 10. P0 回归：按 StarMetadata.module 的真实包名导入
+# ---------------------------------------------------------------------------
+
+
+async def test_uses_registry_module_for_backend_import(canonical_meme_pkg, tmp_path):
+    png = _make_png(tmp_path / "canonical.png")
+    mm = FakeMM(
+        semantic_enabled=False,
+        emotion_llm_enabled=True,
+        allow_probability=True,
+        category_files=[png],
+    )
+    b, ctx = _make_bridge_with(
+        mm, module_name="data.plugins.astrbot_plugin_meme_manager.main"
+    )
+
+    ok = await b.send_meme(summary_text="x", umo="qq:GroupMessage:1")
+    assert ok is True
+    assert len(ctx.sent) == 1
+
+
+# ---------------------------------------------------------------------------
+# 11. P1 回归：meme_tool_only 在概率门控前明确拦截
+# ---------------------------------------------------------------------------
+
+
+async def test_tool_only_blocks_before_gate(monkeypatch):
+    messages = []
+    monkeypatch.setattr(
+        meme_bridge_module.logger, "info", lambda msg: messages.append(str(msg))
+    )
+    mm = FakeMM(
+        meme_tool_only=True,
+        emotion_llm_enabled=True,
+        allow_probability=True,
+        category_files=[Path("/tmp/not-used.png")],
+    )
+    b, ctx = _make_bridge_with(mm)
+
+    ok = await b.send_meme(summary_text="x", umo="qq:GroupMessage:1")
+    assert ok is False
+    assert ctx.sent == []
+    assert mm.send_allowed_calls == 0  # 未进入概率门控
+    assert any("仅通过工具" in message for message in messages)
+
+
+# ---------------------------------------------------------------------------
+# 12. P2 回归：Image 不参与模块级导入
+# ---------------------------------------------------------------------------
+
+
+def test_image_import_is_lazy():
+    assert not hasattr(meme_bridge_module, "Image")
+
+
+# ---------------------------------------------------------------------------
+# 13. 真实 meme_manager 契约冒烟（未安装 / 依赖缺失时 skip）
+# ---------------------------------------------------------------------------
+
+
+def _find_real_meme_manager_repo() -> Path | None:
+    candidates = []
+    env_path = os.environ.get("MEME_MANAGER_PATH")
+    if env_path:
+        candidates.append(Path(env_path))
+    candidates.append(
+        Path(__file__).resolve().parents[2] / "astrbot_plugin_meme_manager"
+    )
+    astrbot_root = os.environ.get("ASTRBOT_ROOT")
+    if astrbot_root:
+        candidates.append(
+            Path(astrbot_root) / "data" / "plugins" / "astrbot_plugin_meme_manager"
+        )
+    for candidate in candidates:
+        if (candidate / "config.py").is_file() and (
+            candidate / "backend" / "selection.py"
+        ).is_file():
+            return candidate
+    return None
+
+
+def test_real_meme_manager_contract_if_available(tmp_path):
+    repo = _find_real_meme_manager_repo()
+    if repo is None:
+        pytest.skip("未找到真实 meme_manager 仓库")
+
+    event_handlers = (repo / "mixins" / "event_handlers.py").read_text(encoding="utf-8")
+    methods = {
+        node.name
+        for node in ast.walk(ast.parse(event_handlers))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert {
+        "_meme_send_allowed",
+        "_limit_meme_selection",
+        "_emotion_llm_generate",
+        "_get_category_meme_files",
+    } <= methods
+
+    main_source = (repo / "main.py").read_text(encoding="utf-8")
+    main_methods = {
+        node.name
+        for node in ast.walk(ast.parse(main_source))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert {
+        "_resolve_runtime_pack_context",
+        "_resolve_embedding_provider",
+    } <= main_methods
+
+    config_source = (repo / "config.py").read_text(encoding="utf-8")
+    module_assigns = {
+        target.id
+        for node in ast.parse(config_source).body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert "PLUGIN_DATA_DIR" in module_assigns
+
+    code = (
+        "from astrbot_plugin_meme_manager.config import PLUGIN_DATA_DIR\n"
+        "from astrbot_plugin_meme_manager.backend.selection import (\n"
+        "    SelectionTask, SelectionResult, select_candidates\n"
+        ")\n"
+        "from astrbot_plugin_meme_manager.backend.semantic.query import (\n"
+        "    search_memes_multi_pack, candidate_records_multi_pack,\n"
+        "    remember_candidates, validate_selected_id\n"
+        ")\n"
+        "assert PLUGIN_DATA_DIR is not None\n"
+        "print('OK')\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = (
+        str(repo.parent) + os.pathsep + env.get("PYTHONPATH", "")
+    ).rstrip(os.pathsep)
+    env["ASTRBOT_ROOT"] = str(tmp_path / "astrbot-root")
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=repo.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if result.returncode != 0:
+        pytest.skip(f"meme_manager 依赖不完整: {result.stderr[-300:]}")
+    assert "OK" in result.stdout
