@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import importlib
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -195,6 +196,20 @@ def is_event_memory_allowed(lm_config: Any, umo: str) -> bool:
     return any(c and c.casefold() in allowed for c in candidates)
 
 
+def _lm_persona_module_candidates(module_name: str | None) -> list[str]:
+    """推导 LivingMemory 的 ``core.utils`` 可导入模块名。
+
+    AstrBot 以 ``data.plugins.<目录名>.main`` 加载插件，顶层包名
+    ``astrbot_plugin_livingmemory`` 只存在于开发态；优先用
+    ``StarMetadata.module.__name__`` 推导真实包名，再回退顶层名兼容测试。
+    """
+    source = str(module_name or "")
+    package = source.rsplit(".", 1)[0] if "." in source else ""
+    candidates = [f"{package}.core.utils"] if package else []
+    candidates.append("astrbot_plugin_livingmemory.core.utils")
+    return list(dict.fromkeys(candidates))
+
+
 async def get_lm_persona_id(context: Context, umo: str) -> str | None:
     """取会话人格 ID：优先复用 LivingMemory 的实现，缺失 / 异常时回退 None。
 
@@ -202,9 +217,31 @@ async def get_lm_persona_id(context: Context, umo: str) -> str | None:
     而非以 persona_id=None 调用 search_memories（那会被 LivingMemory 解释为
     「不过滤人格」，从而把其他人格的记忆混进来）。
     """
+    module_name = None
     try:
-        from astrbot_plugin_livingmemory.core.utils import get_persona_id
-    except ImportError:  # LivingMemory 未安装时跳过人格过滤
+        meta = context.get_registered_star("astrbot_plugin_livingmemory")
+        if meta is not None:
+            module = getattr(meta, "module", None)
+            module_name = getattr(module, "__name__", None)
+            if not module_name:
+                star_cls = getattr(meta, "star_cls", None)
+                module_name = str(getattr(type(star_cls), "__module__", "") or "")
+    except Exception:  # noqa: BLE001  # registry 不可用不影响降级
+        module_name = None
+
+    get_persona_id = None
+    for candidate in _lm_persona_module_candidates(module_name):
+        try:
+            module = importlib.import_module(candidate)
+        except Exception as exc:  # noqa: BLE001  # 未安装 / 包路径变化均降级
+            logger.debug(f"[watchdoc] 无法导入 {candidate}: {exc}")
+            continue
+        fn = getattr(module, "get_persona_id", None)
+        if callable(fn):
+            get_persona_id = fn
+            break
+    if get_persona_id is None:
+        logger.debug("[watchdoc] 无法导入 LivingMemory get_persona_id，跳过人格解析")
         return None
 
     class _MinEvent:

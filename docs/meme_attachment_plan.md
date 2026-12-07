@@ -102,8 +102,12 @@ async def select_candidates(
 
 ### 2.6 数据目录取法的关键坑
 - meme_manager 数据目录由 **metadata name `meme_manager`** 决定（非目录名）。
-  `config.PLUGIN_DATA_DIR` 已在 `main.py` 命名空间内被 import（L31），故实例上可经
-  `mm.PLUGIN_DATA_DIR` 取值——**Watchdog 切勿自行猜测该路径**。
+- `config.py:204` 的 `PLUGIN_DATA_DIR` 是**模块级常量**；`main.py` / mixins 通过
+  `from .config import PLUGIN_DATA_DIR` 使用，**实例上没有该属性**（P0 实测）。
+  桥接必须按 `StarMetadata.module.__name__` 推导真实包名后
+  `importlib.import_module(f"{package}.config")` 取该常量；生产布局为
+  `data.plugins.astrbot_plugin_meme_manager.config`，顶层包名仅开发态可用。
+  **不要写 `mm.PLUGIN_DATA_DIR`**，也不要在桥接里自行猜测数据路径。
 
 ### 2.7 `umo` ↔ `session_id` 换算（评审新增，最大缺口）
 - `umo` 形如 `platform_id:message_type:session_id`（`MessageSession.__str__`，
@@ -128,6 +132,9 @@ async def select_candidates(
   **复用同一事件会让多个会话共用同一次 roll**（见 §3.1 第 3 步）。
 - **Watchdog 不要自己调 `probability_hit`**，直接调 `mm._meme_send_allowed(synth_event)`，
   这样 meme_manager 以后调整门控逻辑时 Watchdog 自动跟随（D1 原则）。
+- **工具模式**：`_meme_send_allowed` 在 `meme_tool_only` 开启时直接拒绝主动推送
+  （除非事件带 `meme_manager_tool_only_fallback` extra）。Watchdoc 的合成事件不设该 extra，
+  因此必须在调门控前显式检查并记录「仅通过工具发送表情」，不能把拒绝误报成概率未命中。
 
 ---
 
@@ -142,7 +149,7 @@ class MemeBridge:
         self._context = context
 
     async def _get_mm(self):
-        """按 metadata name 拿到 meme_manager 的 Star 实例；多重兜底兼容不同安装形态。"""
+        """按 metadata name 拿到 meme_manager 的 Star 实例与入口模块名。"""
         # 注册键取 metadata name（meme_manager）；并做多重兜底
         candidates = [
             self._context.get_registered_star("meme_manager"),
@@ -161,9 +168,15 @@ class MemeBridge:
                 ),
                 None,
             )
-        if meta is None or not getattr(meta, "activated", False):
-            return None
-        return getattr(meta, "star_cls", None)
+        if meta is None:
+            return None, None
+        star_cls = getattr(meta, "star_cls", None)
+        if star_cls is None or not getattr(meta, "activated", False):
+            return None, None
+        module_name = getattr(getattr(meta, "module", None), "__name__", None)
+        if not module_name:
+            module_name = str(getattr(type(star_cls), "__module__", "") or "")
+        return star_cls, module_name
 
     async def send_meme(self, *, summary_text: str, umo: str) -> bool:
         """按 meme_manager 自身配置，给一条总结独立发送一张表情包。成功发送返回 True。"""
@@ -172,7 +185,7 @@ class MemeBridge:
 
 ### 3.1 `send_meme` 流程（v2 修订）
 
-1. `mm = await self._get_mm()`；`mm is None` → `logger.debug` 跳过，返回 `False`。
+1. `mm, mm_module_name = await self._get_mm()`；`mm is None` → `logger.debug` 跳过，返回 `False`。
 2. 读配置（复用 meme_manager 内部属性，与 LivingMemoryBridge 探活方式一致）：
    - `semantic_enabled = mm._read_path(("semantic", "enabled"), False)`
    - `emotion_llm_enabled = mm.emotion_llm_enabled`
@@ -188,21 +201,31 @@ class MemeBridge:
      - `unified_msg_origin`：直接给 `umo`（`_meme_send_allowed` 里 `getattr(event, "unified_msg_origin", "")` 会取它）；
      - `persona_id = ""`（`_resolve_runtime_pack_context` 经 `_resolve_persona_id` 取它）；
      - （可选）`get_platform_name()` 返回 `""` 或平台名，视 `_resolve_runtime_pack_context` 内部需要。
-4. **概率门控（在选图之前）**：
+4. **工具模式 + 概率门控（在选图之前）**：
    ```python
+   if getattr(mm, "meme_tool_only", False):
+       logger.info(
+           "[watchdoc] meme_manager 已开启「仅通过工具发送表情」，主动推送被禁用，跳过"
+       )
+       return False
    if not mm._meme_send_allowed(synth_event):
        logger.info("[watchdoc] 未命中表情发送概率，跳过")
        return False
    ```
+   工具模式必须先于概率门控判断，否则日志会把「模式拦截」误报成「概率未命中」。
    放在构造 `task` 之前，概率未命中就不调辅助模型 / 决策服务（省一次调用）。
-5. `ctx = mm._resolve_runtime_pack_context(synth_event)` → `pack_ids` / `pack_dirs` / `category_mapping`。
+5. **惰性导入 + 资源包解析**：`_import_mm_backend(mm_module_name)` 按
+   `StarMetadata.module.__name__` 推导真实包名并导入 `config` / `backend.selection` /
+   `backend.semantic.query`，返回 `(plugin_data_dir, selection, query)`；生产布局为
+   `data.plugins.astrbot_plugin_meme_manager.{config,backend.*}`，顶层包名仅开发态可用。
+   随后 `ctx = mm._resolve_runtime_pack_context(synth_event)` → `pack_ids` / `pack_dirs` / `category_mapping`。
 6. 构造 `task` + `candidates`：
    - **语义模式**（`semantic_enabled`）：
      ```python
      pack_contexts = [{"pack_id": pid, "pack_dir": str(d)}
                       for pid, d in ctx["pack_dirs"].items()]
         raw = await search_memes_multi_pack(
-            pack_contexts, mm.PLUGIN_DATA_DIR, summary_text,
+            pack_contexts, plugin_data_dir, summary_text,
             mm._resolve_embedding_provider,
             top_k=getattr(mm, "semantic_top_k", 5),
             min_score=getattr(mm, "semantic_min_score", 0.25),
@@ -249,6 +272,7 @@ class MemeBridge:
             continue
         await self.context.send_message(umo, MessageChain([Image.fromFileSystem(path)]))
     ```
+    > `Image` 在投递前惰性导入（`from astrbot.api.message_components import Image`）；模块级 import 失败不会拖垮整个插件。
 11. 整个方法包在 `try/except Exception` 内；异常 `logger.warning` 后返回 `False`。
 
 > 实现提示：第 10 步也可统一委托 `mm._build_selected_meme_images(synth_event, limited, semantic=semantic_enabled)`
@@ -289,7 +313,7 @@ class MemeBridge:
   "description": "总结后发送表情包",
   "type": "bool",
   "default": false,
-  "hint": "开启后，Watchdoc 每次推送文档变更总结时，会按 meme_manager 的配置额外发一张表情包（需已安装并启用 meme_manager，且其已开启表情包选图功能）。注意：表情包不一定每次都发——是否实际发送还取决于 meme_manager 的发送概率与选图结果。"
+  "hint": "开启后，Watchdoc 每次推送文档变更总结时，会按 meme_manager 的配置额外发一张表情包（需已安装并启用 meme_manager，且其已开启表情包选图功能）。注意：表情包不一定每次都发——是否实际发送还取决于 meme_manager 的发送概率与选图结果；若 meme_manager 开启「仅通过工具发送表情」，此开关不会生效。"
 }
 ```
 
@@ -308,11 +332,12 @@ class MemeBridge:
 （用 `monkeypatch` 替换 `select_candidates` 与 `search_memes_*` / `candidate_records_multi_pack`，
 避免真实模型与 embedding 调用）：
 
-fake mm 需暴露的属性 / 方法：`_read_path`、`emotion_llm_enabled`、`selection_backend`、
+fake mm 需暴露的属性 / 方法：`emotion_llm_enabled`、`selection_backend`、
 `decision_client`、`_resolve_runtime_pack_context`、`_emotion_llm_generate`、
-`_resolve_embedding_provider`、`PLUGIN_DATA_DIR`、`_get_category_meme_files`、
-`validate_selected_id`、`_meme_send_allowed`、`emotions_probability`、
-`max_memes_per_message`、`_limit_meme_selection`、`_semantic_mode_active`。
+`_resolve_embedding_provider`、`_get_category_meme_files`、`validate_selected_id`、
+`_meme_send_allowed`、`emotions_probability`、`max_memes_per_message`、
+`_limit_meme_selection`、`_semantic_mode_active`；**不要**再给 fake 实例补
+`PLUGIN_DATA_DIR`——它应来自 config 模块常量。
 
 用例：
 1. **meme_manager 缺失** → `send_meme` 返回 `False`，`context.send_message` 未被调用。
@@ -329,6 +354,15 @@ fake mm 需暴露的属性 / 方法：`_read_path`、`emotion_llm_enabled`、`se
 8. **概率未命中**：配置 `emotions_probability=0`（或 `_meme_send_allowed` 返回 `False`）→
    `send_message` 未被调用，**且 `select_candidates` 也未被调用**（验证门控在选图之前）。
 9. **多 umo 独立判定**：两个不同会话各自新建 `synth_event`，概率 roll 互不串（无共享 extra）。
+10. **P0：数据目录来源**：语义模式捕获 `search_memes_multi_pack` 的第二参，断言等于
+    fake `config.PLUGIN_DATA_DIR`，且 fake 实例本身没有该属性。
+11. **P1：工具模式**：`meme_tool_only=True` 时在概率门控前返回 `False`，日志明确写
+    「仅通过工具发送表情」，`_meme_send_allowed` 不应被调用。
+12. **P0：真实包名导入**：注入 `data.plugins.astrbot_plugin_meme_manager.*` 形式的
+    模块，断言桥接按 `StarMetadata.module` 的 canonical 包名导入成功。
+13. **真实契约冒烟**：本机存在真实 meme_manager 仓库时，AST 校验私有方法存在，并用
+    子进程导入 `config.PLUGIN_DATA_DIR` / `backend.selection` / `semantic.query` 的公开符号；
+    未安装或依赖缺失时 skip（CI 不会失败）。
 
 ---
 
@@ -349,10 +383,15 @@ fake mm 需暴露的属性 / 方法：`_read_path`、`emotion_llm_enabled`、`se
 
 ## 8. 风险与验证
 
+- **meme_manager 版本基线**：本桥接按 **v5.5.3**（2026-12-07 最新 `main`）核对；
+  v5.5.1→v5.5.3 在桥接接口面只改了 `backend/selection.py`（候选值格式化与更严格校验），
+  `SelectionTask` / `SelectionResult` 字段与 `select_candidates` 签名不变。后续升级需回归。
 - **私有 API 依赖**：桥接调用了 meme_manager 的若干 `_` 私有方法（`_resolve_runtime_pack_context`、
   `_emotion_llm_generate`、`_get_category_meme_files`、`validate_selected_id`、`_meme_send_allowed`、
-  `_limit_meme_selection`、`_read_path` 等）。这与现有 `LivingMemoryBridge` 探活 LivingMemory 内部
-  （如 `initializer.memory_engine`、`config_manager`）的做法一致，可接受；实现后需随 meme_manager 升级回归。
+  `_limit_meme_selection` 等），并依赖 `config.PLUGIN_DATA_DIR` 这一**模块级常量**。
+  这与现有 `LivingMemoryBridge` 探活 LivingMemory 内部（如 `initializer.memory_engine`、
+  `config_manager`）的做法一致，可接受；上游改名 / 改签名 / 迁移常量位置可能静默失效，
+  需随 meme_manager 升级回归。
 - **`MessageSession.from_str` 无异常保护**（§2.7）：Watchdog 的 `umo` 来自用户配置，必须 `try/except`；
   解析失败降级为「不传 `session_id`、回退 default 包」，仍要照常推送，不得因此中断通知。
 - **会话选包依赖用户在 meme_manager 里手动填写正确的 session_id**（纯 QQ 号 / 群号）。填 `umo`

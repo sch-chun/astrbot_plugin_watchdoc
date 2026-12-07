@@ -19,15 +19,53 @@
 
 from __future__ import annotations
 
+import importlib
 import random
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import Image
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
+
+
+def _mm_package_candidates(module_name: str | None) -> list[str]:
+    """推导 meme_manager 的可导入包名。
+
+    AstrBot 以 ``data.plugins.<目录名>.main`` 加载插件，顶层包名
+    ``astrbot_plugin_meme_manager`` 只存在于开发态。优先用
+    ``StarMetadata.module.__name__`` 推导真实包名，再回退顶层名兼容本地测试。
+    """
+    source = str(module_name or "")
+    package = source.rsplit(".", 1)[0] if "." in source else ""
+    candidates = [package] if package else []
+    candidates.append("astrbot_plugin_meme_manager")
+    return list(dict.fromkeys(candidates))
+
+
+def _import_mm_backend(module_name: str | None) -> tuple[Path, Any, Any] | None:
+    """按真实包名导入 config / backend.selection / backend.semantic.query。
+
+    Returns:
+        ``(PLUGIN_DATA_DIR, selection 模块, semantic.query 模块)``；
+        全部候选都不可用时返回 None。
+    """
+    for package in _mm_package_candidates(module_name):
+        try:
+            config_module = importlib.import_module(f"{package}.config")
+            selection_module = importlib.import_module(f"{package}.backend.selection")
+            query_module = importlib.import_module(f"{package}.backend.semantic.query")
+        except Exception as exc:  # noqa: BLE001  # 未安装 / 依赖缺失均降级
+            logger.debug(f"[watchdoc] 无法导入 {package} 的 meme_manager 后端: {exc}")
+            continue
+        plugin_data_dir = getattr(config_module, "PLUGIN_DATA_DIR", None)
+        if plugin_data_dir is None:
+            logger.debug(f"[watchdoc] {package}.config 未提供 PLUGIN_DATA_DIR")
+            continue
+        return plugin_data_dir, selection_module, query_module
+    return None
 
 
 class _MemeSynthEvent:
@@ -84,10 +122,12 @@ class MemeBridge:
     def __init__(self, context: Context) -> None:
         self._context = context
 
-    async def _get_mm(self) -> Any | None:
-        """拿到 meme_manager 的 Star 实例；未安装 / 未激活返回 None。
+    async def _get_mm(self) -> tuple[Any | None, str | None]:
+        """拿到 meme_manager 的 Star 实例及其真实入口模块名。
 
         注册键取 metadata name（meme_manager）；并做多重兜底以兼容不同安装形态。
+        Returns:
+            ``(Star 实例, 入口模块名)``；未安装 / 未激活返回 ``(None, None)``。
         """
         candidates = [
             self._context.get_registered_star("meme_manager"),
@@ -108,12 +148,16 @@ class MemeBridge:
             )
         if meta is None:
             logger.debug("[watchdoc] 未找到 meme_manager 插件，跳过表情发送")
-            return None
+            return None, None
         star_cls = getattr(meta, "star_cls", None)
         if star_cls is None or not getattr(meta, "activated", False):
             logger.debug("[watchdoc] meme_manager 未激活，跳过表情发送")
-            return None
-        return star_cls
+            return None, None
+        module = getattr(meta, "module", None)
+        module_name = getattr(module, "__name__", None)
+        if not module_name:
+            module_name = str(getattr(type(star_cls), "__module__", "") or "")
+        return star_cls, module_name
 
     async def send_meme(self, *, summary_text: str, umo: str) -> bool:
         """按 meme_manager 自身配置，给一条总结独立发送一张表情包。
@@ -124,11 +168,20 @@ class MemeBridge:
             summary_text: 本次推送的文档变更总结文本（作为选图上下文）。
             umo: 推送目标会话的统一消息来源（platform:type:session）。
         """
-        mm = await self._get_mm()
+        mm, mm_module_name = await self._get_mm()
         if mm is None:
             return False
 
         try:
+            # meme_manager 的「仅通过工具发送表情」会拒绝所有主动推送，
+            # 必须先于概率门控给出明确原因，避免误报为「未命中概率」。
+            if getattr(mm, "meme_tool_only", False):
+                logger.info(
+                    "[watchdoc] meme_manager 已开启「仅通过工具发送表情」，"
+                    "主动推送被禁用，跳过表情发送"
+                )
+                return False
+
             # 读配置（与 LivingMemoryBridge 探活方式一致：直接读实例属性）
             semantic_enabled = bool(getattr(mm, "semantic_enabled", False))
             emotion_llm_enabled = bool(getattr(mm, "emotion_llm_enabled", False))
@@ -160,21 +213,19 @@ class MemeBridge:
                 logger.info("[watchdoc] 未命中表情发送概率，跳过")
                 return False
 
-            # 惰性导入 meme_manager 后端（极少数未装在其标准位置时静默降级）
-            try:
-                from astrbot_plugin_meme_manager.backend.selection import (
-                    SelectionTask,
-                    select_candidates,
-                )
-                from astrbot_plugin_meme_manager.backend.semantic.query import (
-                    candidate_records_multi_pack,
-                    remember_candidates,
-                    search_memes_multi_pack,
-                    validate_selected_id,
-                )
-            except ImportError:
+            # 惰性导入：按 StarMetadata.module 推导的真实包名，生产 data.plugins
+            # 布局下顶层包名不可导入（P0）。
+            backend = _import_mm_backend(mm_module_name)
+            if backend is None:
                 logger.debug("[watchdoc] 无法导入 meme_manager 后端，跳过表情发送")
                 return False
+            plugin_data_dir, selection_module, query_module = backend
+            SelectionTask = selection_module.SelectionTask
+            select_candidates = selection_module.select_candidates
+            search_memes_multi_pack = query_module.search_memes_multi_pack
+            candidate_records_multi_pack = query_module.candidate_records_multi_pack
+            remember_candidates = query_module.remember_candidates
+            validate_selected_id = query_module.validate_selected_id
 
             ctx = mm._resolve_runtime_pack_context(synth_event)
 
@@ -185,7 +236,7 @@ class MemeBridge:
                 ]
                 raw = await search_memes_multi_pack(
                     pack_contexts,
-                    mm.PLUGIN_DATA_DIR,
+                    plugin_data_dir,
                     summary_text,
                     mm._resolve_embedding_provider,
                     top_k=getattr(mm, "semantic_top_k", 5),
@@ -235,6 +286,8 @@ class MemeBridge:
                 return False
 
             # 限量 + 落点 + 独立投递（表情包作为单独一条消息跟在总结之后）
+            from astrbot.api.message_components import Image
+
             limited = mm._limit_meme_selection(result.selected_ids, synth_event)
             sent = False
             for sid in limited:

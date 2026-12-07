@@ -99,6 +99,6 @@
         "description": "总结后发送表情包",
         "type": "bool",
         "default": false,
-        "hint": "开启后，Watchdoc 每次推送文档变更总结时，会按 meme_manager 的配置额外发一张表情包（需已安装并启用 meme_manager，且其已开启表情包选图功能）。注意：表情包不一定每次都发——是否实际发送还取决于 meme_manager 的发送概率与选图结果。"
+        "hint": "开启后，Watchdoc 每次推送文档变更总结时，会按 meme_manager 的配置额外发一张表情包（需已安装并启用 meme_manager，且其已开启表情包选图功能）。注意：表情包不一定每次都发——是否实际发送还取决于 meme_manager 的发送概率与选图结果；若 meme_manager 开启「仅通过工具发送表情」，此开关不会生效。"
     }
 }
