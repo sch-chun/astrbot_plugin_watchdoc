@@ -2913,18 +2913,13 @@ async def test_check_one_markdown_change_notifies(monkeypatch, tmp_path):
     assert len(ctx.sent) == 1
 
 
-async def test_build_cron_event_fallback_preserves_umo(monkeypatch):
-    """合成兜底路径：即便平台 meta().id 与 umo 中的 platform_name 不一致，
+async def test_build_background_event_preserves_umo():
+    """合成后台事件：即便平台 meta().id 与 umo 中的 platform_name 不一致，
     也必须保留原始 umo（event.session = session），并填好 sender / message。
-
-    强制 CronMessageEvent=None，确保无论运行环境是正式版还是未发布 master，
-    都走合成兜底分支，从而在两个 CI 环境都能覆盖到这条路径。
     """
     from astrbot.core.platform.message_session import MessageSession
     from astrbot.core.platform.platform_metadata import PlatformMetadata
     from astrbot_plugin_watchdoc.src import summary
-
-    monkeypatch.setattr(summary, "CronMessageEvent", None)
 
     class MismatchPlatform:
         # 真实平台 id 与 umo 中的 platform_name 故意不一致
@@ -2938,7 +2933,7 @@ async def test_build_cron_event_fallback_preserves_umo(monkeypatch):
             return MismatchPlatform()
 
     session = MessageSession.from_str("aiocqhttp:FriendMessage:12345")
-    event = summary._build_cron_event(Ctx(), session, "请分析本次文档变更。")
+    event = summary._build_background_event(Ctx(), session, "请分析本次文档变更。")
 
     # umo 必须保持原始 platform_name，不能被 meta().id 改写
     assert str(event.session) == "aiocqhttp:FriendMessage:12345"
@@ -2946,7 +2941,7 @@ async def test_build_cron_event_fallback_preserves_umo(monkeypatch):
     assert event.get_platform_id() == "aiocqhttp_v4"
     # sender 已填，get_sender_id 不再返回空串
     assert event.get_sender_id() == "12345"
-    # 对齐生产版：context 挂在 context_obj 上
+    # context 挂在 context_obj 上
     assert event.context_obj is not None
     # message 已结构化
     assert event.message_obj.message[0].text == "请分析本次文档变更。"

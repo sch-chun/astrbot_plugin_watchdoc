@@ -3,10 +3,10 @@
 > **盯住你依赖的外部文档，变了就告诉你变了什么。**  
 > 定时抓取 → 提取正文 → 生成 diff → AI 总结 → 推送到会话，无变化时零 token 消耗。
 
-[![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.24.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
+[![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v0.5.0-green)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.0.0-green)](CHANGELOG.md)
 
 ---
 
@@ -58,6 +58,8 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 ```
 
 依赖（`beautifulsoup4` / `lxml` / `markitdown-no-magika`）会由 AstrBot 按 `requirements.txt` 自动安装。
+
+> 要求 **AstrBot 4.30.0 及以上**；1.0.0 起已移除旧版 `cron.events` 兼容层。
 
 ---
 

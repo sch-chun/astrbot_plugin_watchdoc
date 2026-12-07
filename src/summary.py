@@ -6,12 +6,6 @@ import uuid
 
 from astrbot.api import FunctionTool, ToolSet, logger
 from astrbot.api.star import Context
-
-try:
-    # 生产正式版 AstrBot 仍提供该类；本地未发布 master 已移除 cron.events
-    from astrbot.core.cron.events import CronMessageEvent
-except ImportError:  # 兼容未发布 master：cron.events 已被重构移除
-    CronMessageEvent = None
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_session import MessageSession
 
@@ -27,26 +21,16 @@ from .constants import (
 )
 
 
-def _build_cron_event(
+def _build_background_event(
     context: Context,
     session: MessageSession,
     message: str,
 ) -> AstrMessageEvent:
-    """构造后台 agent 循环用的 message event，兼容两种 AstrBot。
+    """构造后台 agent 循环用的 message event。
 
-    - 仍提供 ``astrbot.core.cron.events.CronMessageEvent`` 的版本（生产正式版）：
-      直接用它构造，行为与原先一致。
-    - 已移除该类的未发布 master（本地开发版）：
-      用公开 API 合成一个 ``AstrMessageEvent`` 作为等价替代。
+    1.0.0 起最低支持 AstrBot 4.30.0：``astrbot.core.cron.events.CronMessageEvent``
+    已随 cron 重构移除，统一用公开 API 合成 ``AstrMessageEvent``。
     """
-    if CronMessageEvent is not None:
-        return CronMessageEvent(
-            context=context,
-            session=session,
-            message=message,
-            message_type=session.message_type,
-        )
-
     from astrbot.core.message.components import Plain
     from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
     from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -80,9 +64,9 @@ def _build_cron_event(
         session_id=session.session_id,
     )
     # AstrMessageEvent.__init__ 会用 platform_meta.id 重建 session，从而改写 umo；
-    # 生产版 CronMessageEvent 直接保留传入的 session，这里对齐，保住原始 umo
+    # 这里显式回填，保住传入的原始 session。
     event.session = session
-    # 对齐生产版：context 挂在 context_obj 上（不是 event.context）
+    # context 挂在 context_obj 上（不是 event.context）
     event.context_obj = context
     return event
 
@@ -295,8 +279,8 @@ async def summarize_with_agent(
     """
     umo = group["umos"][0]
     session = MessageSession.from_str(umo)
-    # CronMessageEvent 在部分 AstrBot 版本存在、部分已被移除，统一走兼容构造
-    event = _build_cron_event(context, session, "请分析本次文档变更。")
+    # 后台事件统一用公开 API 合成（AstrBot >=4.30.0）
+    event = _build_background_event(context, session, "请分析本次文档变更。")
     # 不按插件白名单过滤，本插件的查阅工具必须可见
     event.plugins_name = None
 
