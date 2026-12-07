@@ -2,7 +2,7 @@
 
 - 状态：**已实现，待用户验收**（代码完成、单测通过，尚未提交 / 推送）
 - 日期：2026-11-12（v2：吸收评审修订，行号按当前工作树核实）
-- 目标插件：`astrbot_plugin_watchdoc`（v0.5.0）
+- 目标插件：`astrbot_plugin_watchdoc`（v1.0.0）
 - 协作插件：`astrbot_plugin_meme_manager`（已克隆至 `data/plugins/astrbot_plugin_meme_manager`，commit `709a3ef`）
 - 行号基准：本文件所有 `file:line` 均按**当前工作树**核实；meme_manager 以 commit `709a3ef` 为准，Watchdog 以 `main.py` 当前 HEAD 为准。
 

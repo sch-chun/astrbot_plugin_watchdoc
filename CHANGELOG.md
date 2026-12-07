@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
-## [0.5.0] - 2026-12-06
+## [1.0.0] - 2026-12-07
 
 ### Added
 
@@ -21,9 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ### Changed
 
+- **最低 AstrBot 版本提升至 4.30.0**：移除 `CronMessageEvent` 兼容层，后台总结事件统一用公开 API 合成；低于 4.30.0 的 AstrBot 不再支持（4.30.0 起 `astrbot.core.cron.events` 已随 cron 重构移除）。
 - **配置项精简与合并**：
   - 移除 `agent_mode`（「总结使用 Agent 循环」布尔开关）；Agent 循环改由 `agent_max_steps` 控制——设为 `0` 即关闭（新默认值），`>0` 启用，原 `agent_max_steps` 默认值由 `16` 改为 `0`。
   - 若干配置项显示名简化：`检查周期`、`独立日志摘要`（去「生成」）、`带上会话人格`（去「总结时」）、`LivingMemory 召回记忆条数`、`参考会话对话历史轮数`、`变更记录保留条数`（压缩原长名）；`全局忽略规则` 的正则说明从名称括号移入 hint；`代理地址` 的 hint 精简。
+- **测试与设计文档**：新增 `data.plugins` 真实包名回归、`meme_tool_only` 回归、`Image` 惰性导入断言与真实 meme_manager 契约冒烟（未安装 / 依赖缺失时 skip）；设计文档补 v5.5.3 基线与 `PLUGIN_DATA_DIR` 模块常量说明。
 
 ### Fixed
 
@@ -31,10 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 - **`meme_tool_only` 明确拦截**：meme_manager 开启「仅通过工具发送表情」时，桥接在概率门控前记录明确原因并跳过，不再误报「未命中概率」；`send_meme` 配置 hint / README 同步补该限制。
 - **`Image` 惰性导入**：从模块级 import 移入投递前，AstrBot 消息组件导入失败不再拖垮整个 Watchdoc 插件。
 - **LivingMemory 人格 ID 导入**：同步修复 `src/livingmemory_bridge.py` 的顶层包名硬编码，改按 `StarMetadata.module.__name__` 推导 `data.plugins.astrbot_plugin_livingmemory.core.utils`，避免人格过滤路径静默失效。
-
-### Changed
-
-- **测试与设计文档**：新增 `data.plugins` 真实包名回归、`meme_tool_only` 回归、`Image` 惰性导入断言与真实 meme_manager 契约冒烟（未安装 / 依赖缺失时 skip）；设计文档补 v5.5.3 基线与 `PLUGIN_DATA_DIR` 模块常量说明。
 
 ## [0.4.0] - 2026-11-08
 
