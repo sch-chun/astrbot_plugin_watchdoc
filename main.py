@@ -23,7 +23,6 @@ from pathlib import Path
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
-from astrbot.api.message_components import Plain
 from astrbot.api.star import Context, Star
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
@@ -1117,6 +1116,9 @@ class WatchdocPlugin(Star):
                 continue
             pushed = True
             text = f"[文档变更] {title}\n{doc_lines}\n\n{summary_text}"
+            # 惰性导入消息组件：失败只影响推送，不阻断插件加载
+            from astrbot.api.message_components import Plain
+
             for umo in umos:
                 try:
                     await self.context.send_message(umo, MessageChain([Plain(text)]))
