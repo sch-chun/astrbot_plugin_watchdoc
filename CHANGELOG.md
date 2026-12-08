@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- **四语 i18n**：补齐 `.astrbot-plugin/i18n/{zh-CN,en-US,ja-JP,ru-RU}.json`，覆盖插件描述、全部 15 个配置项的 description / hint、页面标题，以及配置页内部的 126 条 UI 文案（按钮、提示、空状态、候选/命中面板、变更记录时间线等）；面板切换语言时页面原地重绘，无需刷新。
+- **四语 README**：新增 `docs/en`、`docs/ja`、`docs/ru` 三份译文，根 README 顶部加语言导航。
+- **i18n 一致性测试**：`tests/test_i18n.py` 校验四语叶子键一致、配置键与 `_conf_schema.json` 对齐、页面名与 `pages/` 目录对齐，并校验前端 UI 兜底表与 `views.main.ui` 同步、占位符一一对应、前端引用的 key 无遗漏，防止后续新增文案漏翻。
+
+### Fixed
+
+- **英文 / 俄文侧边栏排版**：左侧 `Watchdoc` 标题和标签页不再用 `upright` 逐字竖排，改为 `sideways` 整词旋转 90°；中文 / 日文继续保持竖排。
+- **Markdown 源提示**：状态栏不再拼接完整 URL，改为“说明 + 下划线动作”；点击动作会自动把 `.md` 地址填入输入框并立即抓取。状态栏长文案单行省略，完整文案保留在 `title` 里，悬停可查看。
+- **顶栏横向溢出**：修复 `.tab-panel` / `.bar` 默认 `min-width:auto` 被状态文案、按钮和输入框的最小内容宽度撑开的问题；面板变窄时顶栏内部收缩，不再把整页横向顶长。
+
 ## [1.0.0] - 2026-12-07
 
 ### ⚠ BREAKING CHANGES

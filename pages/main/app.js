@@ -2,6 +2,174 @@ import { MD_CSS, mdSourceHtml, renderMarkdown } from "./mdrender.js";
 
 const bridge = window.AstrBotPluginPage;
 
+/* ---------- i18n ---------- */
+
+// 中文兜底表与 .astrbot-plugin/i18n/*.json 的 views.main.ui 一一对应；
+// 宿主注入 context 后，t() 会按当前面板语言取译文，取不到再退回这里。
+const UI = {
+  "a11y.tabs": "功能切换",
+  "tabs.config": "配置",
+  "tabs.changelog": "变更记录",
+  "header.urlPlaceholder": "输入文档地址，例如 https://docs.example.com/api",
+  "header.fetch": "抓取",
+  "header.pick": "选取区域",
+  "header.picking": "点页面选区",
+  "preview.loading": "正在抓取…",
+  "preview.mdRender": "渲染",
+  "preview.mdSource": "原文",
+  "preview.resizeMatch": "拖动调整命中内容区高度",
+  "preview.resizeSide": "拖动调整右侧栏宽度",
+  "match.title": "选择器命中内容",
+  "match.empty": "抓取页面后，这里显示选择器实际会监控到的全文",
+  "match.noShadow": "先抓取页面才能预览命中情况",
+  "match.noSelector": "尚未选择选择器，请点选一个候选区域",
+  "match.invalidSelector": "选择器写法无效",
+  "match.invalid": "（选择器写法无效）",
+  "match.noElements": "没有命中任何元素",
+  "match.noText": "（命中元素没有文本内容）",
+  "match.meta": "命中 {count} 处 · {chars} 字符",
+  "match.highlighted": "命中 {count} 处，已在预览中高亮",
+  "match.mdMonitored": "Markdown 源：已自动整篇监控，无需选取区域",
+  "match.mdRaw": "Markdown 原文即监控内容（点预览右上角「原文」可查看）",
+  "hint.default": "输入网址并抓取，然后点「选取区域」，在页面上点选要监控的正文块。",
+  "hint.selected": "已选中 <{tag}>，{advice}",
+  "hint.selectedNoText": "已选中 <{tag}>，该元素没有文本内容，无法作为监控目标；请点选带文字的区域。",
+  "hint.pickExact": "挑一个标着「精确」的候选填入右侧的选择器。",
+  "hint.allMulti": "所有候选都会命中多个区域，选中的话这些块会被拼在一起，容易混入导航或页脚。",
+  "hint.newDoc": "输入新文档地址并抓取，然后点选区域",
+  "hint.mdSource": "Markdown 源已按技术文档渲染；监控的是整篇原文，点预览右上角可切到「原文」核对。",
+  "pick.title": "选择器候选",
+  "pick.empty": "尚未选取任何区域。",
+  "pick.selectorHint": "抓取页面后，这里会显示选择器命中了什么",
+  "pick.saveDoc": "保存文档",
+  "pick.saveDocTitle": "先选取一个区域（点选候选）再保存文档",
+  "pick.saveDocTitleMd": "整篇 Markdown 源，无需选区，点击保存文档",
+  "pick.gradeMulti": "命中 {count} 处",
+  "pick.gradeExact": "精确",
+  "pick.gradeAnchored": "锚定",
+  "pick.gradeWeak": "易失效",
+  "pick.countOne": "命中 1",
+  "pick.countMany": "共 {count}",
+  "pick.more": "展开更多（{count}）",
+  "form.new": "新建监控项",
+  "form.edit": "编辑：{name}",
+  "form.name": "名称",
+  "form.namePlaceholder": "显示名称",
+  "form.docs": "已添加文档",
+  "form.addDoc": "+ 新增文档",
+  "form.sessions": "推送会话",
+  "form.sessionPlaceholder": "手动填 UMO",
+  "form.addSession": "添加",
+  "form.sessionHint": "可添加多个，变更会推送到每一个；留空则只落盘",
+  "form.instruction": "任务指令",
+  "form.instructionPlaceholder": "清空则回到内置默认指令",
+  "form.instructionHint": "随 diff 一起送给模型，默认是「总结变化 / 影响 / 需做的调整」，可改成自己关心的角度",
+  "form.saveHint": "保存后立即写入插件存储并生效",
+  "list.title": "已配置",
+  "list.empty": "暂无监控项",
+  "list.meta": "{docs} 篇文档 · 推送 {sessions} 个会话",
+  "list.deleteConfirm": "确认删除监控项「{name}」？删除后不可恢复。",
+  "list.deleted": "已删除监控项「{name}」",
+  "session.empty": "未配置推送会话",
+  "session.loading": "（会话列表加载中…）",
+  "session.choose": "选择会话…",
+  "session.none": "暂无已知会话",
+  "session.loadFail": "会话列表加载失败：{msg}",
+  "doc.empty": "尚未添加文档",
+  "doc.wholeMd": "整篇（Markdown）",
+  "doc.noSelector": "（未选区域）",
+  "doc.wholeMdTitle": "整篇监控",
+  "doc.removeConfirm": "确认移除文档「{url}」？",
+  "doc.needFetch": "先抓取并（可选）选取区域，再保存文档",
+  "doc.saved": "文档已保存",
+  "changelog.title": "变更记录",
+  "changelog.filterAria": "按监控项筛选",
+  "changelog.filterAll": "全部监控项",
+  "changelog.more": "加载更多",
+  "changelog.empty": "暂无变更记录。Watchdoc 检测到文档变化并推送后，这里会按时间线展示。",
+  "changelog.total": "共 {n} 条",
+  "changelog.loadStatusFail": "加载失败：{msg}",
+  "changelog.unnamedTarget": "未命名监控项",
+  "changelog.unnamedDoc": "（未命名文档）",
+  "changelog.unnamed": "（未命名）",
+  "changelog.summaryLog": "日志摘要",
+  "changelog.summaryAI": "AI 总结",
+  "changelog.viewOrig": "前后原文",
+  "changelog.before": "变更前",
+  "changelog.after": "变更后",
+  "changelog.noContent": "（无内容）",
+  "changelog.expandDoc": "点击展开 / 收起",
+  "changelog.copyLink": "点击复制链接",
+  "changelog.copied": "已复制 ✓",
+  "changelog.copyFail": "复制失败，请手动复制",
+  "changelog.diffOmitMiddle": "⋯ 中间省略 {n} 行 ⋯",
+  "changelog.diffOmitStart": "⋯ 开头省略 {n} 行 ⋯",
+  "confirm.deleteTitle": "删除监控项",
+  "status.saved": "配置已保存",
+  "status.saveFail": "保存失败：{msg}",
+  "status.urlRequired": "请先填写网址",
+  "status.fetching": "抓取中…",
+  "status.fetched": "已加载（正文 {n} 字符）",
+  "status.mdLoaded": "已加载 Markdown 源（整篇监控，无需选区）",
+  "status.fewText": "抓到的正文很少，该页面可能需要 JS 渲染，无法可视化选取",
+  "status.mdSource": "检测到官方 Markdown 源。",
+  "status.mdSourceAction": "改用 .md 版本",
+  "status.needDoc": "请先抓取至少一个文档",
+  "status.needSelector": "每篇非 Markdown 文档都必须选择一个选择器：点选候选后点「保存文档」",
+  "status.nameExists": "名称「{name}」已存在，请换一个",
+  "status.targetsFail": "监控项加载失败：{msg}",
+  "status.bootTimeout": "初始化超时：插件接口没有响应，请刷新页面重试",
+  "status.initFail": "初始化失败：{msg}",
+  "status.fetchFail": "抓取失败：{msg}",
+  "common.enabled": "启用",
+  "common.disabled": "停用",
+  "common.save": "保存",
+  "common.clear": "清空",
+  "common.discard": "放弃",
+  "common.cancel": "取消",
+  "common.delete": "删除",
+  "common.remove": "移除",
+  "common.expand": "展开",
+  "common.collapse": "收起",
+  "common.refresh": "刷新",
+  "common.loading": "加载中…",
+  "common.loadFail": "加载失败，请刷新页面重试。",
+};
+
+function t(key, params = null) {
+  let text = UI[key] ?? key;
+  try {
+    const localized = bridge?.t?.(`views.main.ui.${key}`, text);
+    if (typeof localized === "string" && localized) text = localized;
+  } catch (_) {
+    /* 无宿主 context 时保留中文兜底 */
+  }
+  if (params) {
+    for (const [name, value] of Object.entries(params)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
+  }
+  return text;
+}
+
+// 静态元素用 data-i18n / data-i18n-placeholder / data-i18n-title / data-i18n-aria
+// 标记，切换语言时整页重扫一遍，HTML 里的中文只作为无 JS 时的默认值。
+function applyStaticI18n() {
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+    node.placeholder = t(node.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    node.title = t(node.dataset.i18nTitle);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAria));
+  });
+  document.documentElement.lang = bridge?.getLocale?.() || "zh-CN";
+}
+
 const el = {
   url: document.getElementById("url"),
   fetch: document.getElementById("fetch"),
@@ -52,6 +220,70 @@ const el = {
   chMore: document.getElementById("ch-more"),
 };
 
+/* ---------- 状态栏与临时提示 ---------- */
+
+// 记住最近一次文案的 key 与参数，切换语言时才能原地重绘，而不是把旧语言留在界面上。
+let lastStatus = null;
+
+function renderStatus(text, action) {
+  el.status.replaceChildren();
+  const label = document.createElement("span");
+  label.className = "status-text";
+  label.textContent = text;
+  el.status.appendChild(label);
+  if (!action || !action.url) return;
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "status-action";
+  trigger.textContent = t(action.key);
+  trigger.addEventListener("click", () => {
+    // 先填地址栏再抓取：即使请求还在路上，用户也能看到目标 URL 已切换
+    el.url.value = action.url;
+    doFetch(action.url);
+  });
+  el.status.appendChild(trigger);
+}
+
+function setStatus(key, type, params = null, action = null) {
+  if (!key) {
+    lastStatus = null;
+    el.status.replaceChildren();
+    el.status.title = "";
+    el.status.className = "status";
+    return;
+  }
+  lastStatus = { key, type, params, action };
+  const text = t(key, params);
+  renderStatus(text, action);
+  // 状态栏单行省略，完整文案放 title，鼠标悬停仍可看全
+  el.status.title = action ? `${text} ${t(action.key)}` : text;
+  el.status.className = type ? `status ${type}` : "status";
+}
+
+let lastHint = null;
+
+function setHint(key, params = null) {
+  lastHint = { key, params };
+  el.hint.textContent = t(key, params);
+}
+
+let lastSelectorHint = null;
+
+function setSelectorHint(key, params = null) {
+  lastSelectorHint = { key, params };
+  el.selectorHint.textContent = t(key, params);
+}
+
+let lastMatch = null;
+
+// meta/text 任一项为 null 表示该行留空；textRaw 用于展示抓下来的原文全文（不再翻译）。
+function setMatch(metaKey, metaParams, textKey, textParams, textRaw = null) {
+  lastMatch = { metaKey, metaParams, textKey, textParams, textRaw };
+  el.matchMeta.textContent = metaKey ? t(metaKey, metaParams) : "";
+  el.matchText.textContent =
+    textRaw !== null ? textRaw : textKey ? t(textKey, textParams) : "";
+}
+
 let targets = [];
 let shadow = null;
 let selecting = false;
@@ -66,12 +298,7 @@ let listLoaded = false;
 // 拿不到列表时留个标记，让列表自己说失败，而不是画成「暂无监控项」跟顶栏打架
 let listFailed = false;
 // 后端下发，用于把默认指令预填进输入框；用户清空后由后端兜底
-// 初始文案直接取自 HTML，避免同一句话在两处维护
-const INITIAL = {
-  matchText: el.matchText.textContent,
-  selectorHint: el.selectorHint.textContent,
-  hint: el.hint.textContent,
-};
+// 初始文案统一走 i18n 表，不再从 HTML 读取，避免切换语言后兜底旧文案
 
 let defaultInstruction = "";
 // 当前正在配置的地址：只在抓取成功或点选已有项时更新，
@@ -93,6 +320,7 @@ let changelogLoaded = false;
 let changelogOffset = 0;
 let changelogTotal = 0;
 let changelogLoading = false;
+let changelogRecords = [];
 const CHANGELOG_LIMIT = 20;
 
 // 与后端 fetch.is_markdown_url 对齐：去掉片段/查询串、去末尾斜杠后看是否以 .md 结尾
@@ -296,15 +524,15 @@ function buildCandidates(node, root) {
 // 命中数优先于稳定性：只命中一个但脆弱，也好过命中一堆把噪音拼进来
 function gradeOf(item) {
   if (item.count > 1) {
-    return { label: `命中 ${item.count} 处`, cls: "weak" };
+    return { label: t("pick.gradeMulti", { count: item.count }), cls: "weak" };
   }
   if (item.stable) {
-    return { label: "精确", cls: "stable" };
+    return { label: t("pick.gradeExact"), cls: "stable" };
   }
   if (item.anchored) {
-    return { label: "锚定", cls: "anchored" };
+    return { label: t("pick.gradeAnchored"), cls: "anchored" };
   }
-  return { label: "易失效", cls: "weak" };
+  return { label: t("pick.gradeWeak"), cls: "weak" };
 }
 
 /* ---------- 预览与选取 ---------- */
@@ -361,16 +589,15 @@ function syncMdToggle() {
 // 选错的代价是「下次检查才发现抓错了东西」，远比多点一下严重。
 function highlightMatches(selector) {
   if (!shadow) {
-    el.selectorHint.textContent = "先抓取页面才能预览命中情况";
+    setSelectorHint("match.noShadow");
     return;
   }
   for (const node of shadow.querySelectorAll(".watchdoc-match")) {
     node.classList.remove("watchdoc-match");
   }
   if (!selector) {
-    el.selectorHint.textContent = "尚未选择选择器，请点选一个候选区域";
-    el.matchMeta.textContent = "";
-    el.matchText.textContent = "抓取页面后，这里显示选择器实际会监控到的全文";
+    setSelectorHint("match.noSelector");
+    setMatch(null, null, "match.empty");
     el.matchCollapse.classList.remove("open");
     return;
   }
@@ -379,16 +606,14 @@ function highlightMatches(selector) {
   try {
     nodes = [...shadow.querySelectorAll(selector)];
   } catch {
-    el.selectorHint.textContent = "选择器写法无效";
-    el.matchMeta.textContent = "";
-    el.matchText.textContent = "（选择器写法无效）";
+    setSelectorHint("match.invalidSelector");
+    setMatch(null, null, "match.invalid");
     el.matchCollapse.classList.remove("open");
     return;
   }
   if (!nodes.length) {
-    el.selectorHint.textContent = "没有命中任何元素";
-    el.matchMeta.textContent = "";
-    el.matchText.textContent = "";
+    setSelectorHint("match.noElements");
+    setMatch(null, null, null);
     el.matchCollapse.classList.remove("open");
     return;
   }
@@ -398,9 +623,12 @@ function highlightMatches(selector) {
   // 后端是把所有命中元素的 HTML 拼在一起再转 Markdown，所以这里也全部拼起来，
   // 显示的才是真正会被监控的内容
   const full = nodes.map((node) => (node.textContent || "").trim()).join("\n\n");
-  el.matchText.textContent = full || "（命中元素没有文本内容）";
-  el.matchMeta.textContent = `命中 ${nodes.length} 处 · ${full.length} 字符`;
-  el.selectorHint.textContent = `命中 ${nodes.length} 处，已在预览中高亮`;
+  if (full) {
+    setMatch("match.meta", { count: nodes.length, chars: full.length }, null, null, full);
+  } else {
+    setMatch("match.meta", { count: nodes.length, chars: 0 }, "match.noText");
+  }
+  setSelectorHint("match.highlighted", { count: nodes.length });
   el.matchCollapse.classList.add("open");
 }
 
@@ -413,23 +641,17 @@ function onHover(event) {
   }
 }
 
-function onClick(event) {
-  // 预览内的链接不跳转：沙箱 iframe 被导航会把配置页本身换掉，原文视图可核对地址
-  const anchor = event.target instanceof Element ? event.target.closest("a") : null;
-  if (anchor) event.preventDefault();
-  if (!selecting) return;
-  event.preventDefault();
-  event.stopPropagation();
-  selecting = false;
-  el.pick.textContent = "选取区域";
-  const node = event.target;
-  if (!(node instanceof HTMLElement)) return;
+let lastCandidateList = null;
 
-  const root = shadow;
-  const list = buildCandidates(node, root);
-  el.pickEmpty.style.display = "none";
+function clearCandidates() {
+  lastCandidateList = null;
+  animateList(el.candidates, () => {
+    el.candidates.innerHTML = "";
+  });
+}
 
-  // 候选列表增减（点不同元素 / 候选被「无文本」过滤掉）时平滑伸缩
+function renderCandidates(list) {
+  lastCandidateList = list;
   const VISIBLE = 5;
   animateList(el.candidates, () => {
     el.candidates.innerHTML = "";
@@ -446,7 +668,7 @@ function onClick(event) {
       code.textContent = item.selector;
       const meta = document.createElement("span");
       meta.className = "sel";
-      meta.textContent = item.count === 1 ? "命中 1" : `共 ${item.count}`;
+      meta.textContent = item.count === 1 ? t("pick.countOne") : t("pick.countMany", { count: item.count });
       li.append(tag, code, meta);
       li.addEventListener("click", () => {
         currentSelector = item.selector;
@@ -464,28 +686,46 @@ function onClick(event) {
       const more = document.createElement("button");
       more.type = "button";
       more.className = "more-btn";
-      more.textContent = `展开更多（${list.length - VISIBLE}）`;
+      more.textContent = t("pick.more", { count: list.length - VISIBLE });
       more.addEventListener("click", () => {
         animateList(el.candidates, () => {
           const on = el.candidates.classList.toggle("expanded");
-          more.textContent = on ? "收起" : `展开更多（${list.length - VISIBLE}）`;
+          more.textContent = on ? t("common.collapse") : t("pick.more", { count: list.length - VISIBLE });
         });
       });
       el.candidates.appendChild(more);
     }
   });
+}
+
+function onClick(event) {
+  // 预览内的链接不跳转：沙箱 iframe 被导航会把配置页本身换掉，原文视图可核对地址
+  const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+  if (anchor) event.preventDefault();
+  if (!selecting) return;
+  event.preventDefault();
+  event.stopPropagation();
+  selecting = false;
+  el.pick.textContent = t("header.pick");
+  const node = event.target;
+  if (!(node instanceof HTMLElement)) return;
+
+  const root = shadow;
+  const list = buildCandidates(node, root);
+  el.pickEmpty.style.display = "none";
+  renderCandidates(list);
 
   if (list.length === 0) {
     // 候选全被「无文本」过滤掉（点到图标/图片/装饰容器等），给一句说明，
     // 否则列表空着却仍提示「挑一个精确候选」会误导
-    el.hint.textContent = `已选中 <${node.tagName.toLowerCase()}>，该元素没有文本内容，无法作为监控目标；请点选带文字的区域。`;
+    setHint("hint.selectedNoText", { tag: node.tagName.toLowerCase() });
   } else {
     const best = list[0];
     const advice =
       best && best.count > 1
-        ? "所有候选都会命中多个区域，选中的话这些块会被拼在一起，容易混入导航或页脚。"
-        : "挑一个标着「精确」的候选填入右侧的选择器。";
-    el.hint.textContent = `已选中 <${node.tagName.toLowerCase()}>，${advice}`;
+        ? t("hint.allMulti")
+        : t("hint.pickExact");
+    setHint("hint.selected", { tag: node.tagName.toLowerCase(), advice });
   }
 }
 
@@ -498,7 +738,7 @@ function renderSessionChips() {
     if (!selectedSessions.length) {
       const empty = document.createElement("span");
       empty.className = "muted small";
-      empty.textContent = "未配置推送会话";
+      empty.textContent = t("session.empty");
       el.sessionChips.appendChild(empty);
       return;
     }
@@ -509,7 +749,7 @@ function renderSessionChips() {
       const close = document.createElement("button");
       close.className = "chip-close";
       close.textContent = "×";
-      close.title = "移除";
+      close.title = t("common.remove");
       close.addEventListener("click", () => {
         selectedSessions.splice(index, 1);
         renderSessionChips();
@@ -540,18 +780,19 @@ function usedByOtherItems() {
 // 渲染下拉：被其它项使用的排前面，组内稳定保持原顺序
 function renderSessionOptions() {
   const select = el.sessionSelect;
+  const previous = select.value;
   select.innerHTML = "";
   if (!allSessions.length) {
     const loading = document.createElement("option");
     loading.value = "";
-    loading.textContent = "（会话列表加载中…）";
+    loading.textContent = t("session.loading");
     select.appendChild(loading);
     return;
   }
   const used = usedByOtherItems();
   const placeholder = document.createElement("option");
   placeholder.value = "";
-  placeholder.textContent = allSessions.length ? "选择会话…" : "暂无已知会话";
+  placeholder.textContent = allSessions.length ? t("session.choose") : t("session.none");
   select.appendChild(placeholder);
   const sorted = [...allSessions].sort((a, b) => {
     const ra = used.has(a.umo) ? 0 : 1;
@@ -564,6 +805,10 @@ function renderSessionOptions() {
     option.textContent = item.platform ? `${item.platform} · ${item.umo}` : item.umo;
     select.appendChild(option);
   }
+  // 语言切换会重绘下拉，保留用户当前选中的会话，避免翻译一次就把选择清掉
+  if (previous && [...select.options].some((option) => option.value === previous)) {
+    select.value = previous;
+  }
 }
 
 async function loadSessions() {
@@ -572,7 +817,7 @@ async function loadSessions() {
     allSessions = data.sessions || [];
     renderSessionOptions();
   } catch (error) {
-    setStatus(`会话列表加载失败：${error.message}`, "error");
+    setStatus("session.loadFail", "error", { msg: error.message });
   }
 }
 
@@ -589,7 +834,7 @@ function renderList() {
       const empty = document.createElement("li");
       // 失败和真空是两回事：真空说「没有」，失败要说「没拿到」，否则和顶栏的报错对不上
       empty.className = listFailed ? "empty fail" : "empty";
-      empty.textContent = listFailed ? "加载失败，请刷新页面重试" : "暂无监控项";
+      empty.textContent = listFailed ? t("common.loadFail") : t("list.empty");
       el.list.appendChild(empty);
       return;
     }
@@ -603,7 +848,7 @@ function renderList() {
       const on = item.enabled !== false;
       const state = document.createElement("span");
       state.className = `tag ${on ? "stable" : "weak"}`;
-      state.textContent = on ? "启用" : "停用";
+      state.textContent = on ? t("common.enabled") : t("common.disabled");
 
       const name = document.createElement("span");
       name.className = "name";
@@ -611,18 +856,18 @@ function renderList() {
 
       const del = document.createElement("button");
       del.className = "remove";
-      del.textContent = "删除";
+      del.textContent = t("common.delete");
       del.addEventListener("click", (event) => {
         event.stopPropagation(); // 否则会冒泡到 li，把刚删掉的项又填回表单
         const name = item.name || item.id;
-        openConfirm(`确认删除监控项「${name}」？删除后不可恢复。`, () => {
+        openConfirm(t("list.deleteConfirm", { name }), () => {
           const i = targets.findIndex((t) => t.id === item.id);
           if (i >= 0) targets.splice(i, 1);
           if (editingId === item.id) {
             editingId = null;
             setFormMode("");
           }
-          persist({ successMsg: `已删除监控项「${name}」` });
+          persist({ successKey: "list.deleted", successParams: { name } });
         });
       });
 
@@ -632,7 +877,7 @@ function renderList() {
       sel.className = "sel";
       const docCount = (item.documents || []).length || (item.url ? 1 : 0);
       const pushCount = (item.sessions || []).length;
-      sel.textContent = `${docCount} 篇文档 · 推送 ${pushCount} 个会话`;
+      sel.textContent = t("list.meta", { docs: docCount, sessions: pushCount });
 
       li.addEventListener("click", () => {
         // 选中监控项只填表单与文档列表，不自动抓取；
@@ -648,8 +893,8 @@ function renderList() {
 // 标题和次按钮随状态切换，让「现在是在编辑还是新建」一眼可见。
 // 两个状态的按钮文案都保持两个字，切换时按钮宽度不会跳动。
 function setFormMode(label) {
-  el.formTitle.textContent = label ? `编辑：${label}` : "新建监控项";
-  el.reset.textContent = label ? "放弃" : "清空";
+  el.formTitle.textContent = label ? t("form.edit", { name: label }) : t("form.new");
+  el.reset.textContent = label ? t("common.discard") : t("common.clear");
 }
 
 function fillForm(item) {
@@ -712,17 +957,16 @@ function resetPage() {
   el.preview.innerHTML = "";
   el.url.value = "";
   el.pick.disabled = true;
-  el.pick.textContent = "选取区域";
+  el.pick.textContent = t("header.pick");
   currentIsMarkdown = false;
   currentMarkdown = "";
   mdView = "doc";
   setStatus("");
-  el.hint.textContent = INITIAL.hint;
+  setHint("hint.default");
   el.pickEmpty.style.display = "";
-  el.candidates.innerHTML = "";
-  el.matchText.textContent = INITIAL.matchText;
-  el.matchMeta.textContent = "";
-  el.selectorHint.textContent = INITIAL.selectorHint;
+  clearCandidates();
+  setMatch(null, null, "match.empty");
+  setSelectorHint("pick.selectorHint");
   el.pickCollapse.classList.remove("open");
   el.formCollapse.classList.remove("open");
   el.matchCollapse.classList.remove("open");
@@ -796,25 +1040,23 @@ function startNewDoc() {
   currentMarkdown = "";
   mdView = "doc";
   syncMdToggle();
-  animateList(el.candidates, () => {
-    el.candidates.innerHTML = "";
-  });
+  clearCandidates();
   el.pickEmpty.style.display = "";
-  el.hint.textContent = INITIAL.hint;
-  el.selectorHint.textContent = INITIAL.selectorHint;
+  setHint("hint.default");
+  setSelectorHint("pick.selectorHint");
   el.pickCollapse.classList.remove("open");
   el.matchCollapse.classList.remove("open");
   el.url.focus();
   // 进入新增草稿态后重渲染文档列表，清掉刚才正在编辑条目的高亮
   renderDocList();
-  setStatus("输入新文档地址并抓取，然后点选区域");
+  setStatus("hint.newDoc");
 }
 
 // 从「选择器候选」面板保存当前文档：把正在配置的地址 + 已选选择器并入子列表，
 // 然后清空地址栏 / 预览 / 候选，回到「新增」草稿态，方便连续添加多篇
 function saveCurrentDoc() {
   const url = currentUrl.trim();
-  if (!url) return setStatus("先抓取并（可选）选取区域，再保存文档", "warn");
+  if (!url) return setStatus("doc.needFetch", "warn");
   const entry = { url, selector: currentSelector.trim(), name: currentTitle };
   if (editingDocIndex !== null && currentDocs[editingDocIndex]) {
     currentDocs[editingDocIndex] = entry;
@@ -834,16 +1076,14 @@ function saveCurrentDoc() {
   currentMarkdown = "";
   mdView = "doc";
   syncMdToggle();
-  animateList(el.candidates, () => {
-    el.candidates.innerHTML = "";
-  });
+  clearCandidates();
   el.pickEmpty.style.display = "";
-  el.hint.textContent = INITIAL.hint;
-  el.selectorHint.textContent = INITIAL.selectorHint;
+  setHint("hint.default");
+  setSelectorHint("pick.selectorHint");
   el.pickCollapse.classList.remove("open");
   // 保存文档后命中内容面板一并收起：刚存完当前区域，下一轮才是新文档的命中
   el.matchCollapse.classList.remove("open");
-  setStatus("文档已保存", "success");
+  setStatus("doc.saved", "success");
 }
 
 // 渲染「已添加文档」列表，支持编辑 / 移除
@@ -862,7 +1102,7 @@ function renderDocList() {
   if (!currentDocs.length) {
     const empty = document.createElement("li");
     empty.className = "muted small";
-    empty.textContent = "尚未添加文档";
+    empty.textContent = t("doc.empty");
     el.docList.appendChild(empty);
     return;
   }
@@ -884,9 +1124,9 @@ function renderDocList() {
     selSpan.textContent = doc.selector
       ? doc.selector
       : isMarkdownUrl(doc.url)
-        ? "整篇（Markdown）"
-        : "（未选区域）";
-    selSpan.title = doc.selector || (isMarkdownUrl(doc.url) ? "整篇监控" : "");
+        ? t("doc.wholeMd")
+        : t("doc.noSelector");
+    selSpan.title = doc.selector || (isMarkdownUrl(doc.url) ? t("doc.wholeMdTitle") : "");
     const urlSpan = document.createElement("span");
     urlSpan.className = "doc-url";
     urlSpan.textContent = shortUrl(doc.url);
@@ -899,7 +1139,7 @@ function renderDocList() {
     const del = document.createElement("button");
     del.className = "doc-del";
     del.type = "button";
-    del.textContent = "移除";
+    del.textContent = t("common.remove");
     del.addEventListener("click", (e) => {
       e.stopPropagation();
       removeDoc(idx, li);
@@ -960,7 +1200,7 @@ async function backfillDocTitles() {
 // 淡出，动画结束才真正从 currentDocs 删除并重渲染，避免「啪」一下硬消失
 function removeDoc(idx, li) {
   const url = currentDocs[idx] ? currentDocs[idx].url : "";
-  openConfirm(`确认移除文档「${shortUrl(url)}」？`, () => {
+  openConfirm(t("doc.removeConfirm", { url: shortUrl(url) }), () => {
     const finish = () => {
       currentDocs.splice(idx, 1);
       if (editingDocIndex === idx) editingDocIndex = null;
@@ -1031,24 +1271,17 @@ async function persist(opts = {}) {
   };
   try {
     await bridge.apiPost("targets", payload);
-    // 删除操作传 successMsg 覆盖通用「配置已保存」，让右上角状态区分保存与删除；
+    // 删除操作传 successKey 覆盖通用「配置已保存」，让右上角状态区分保存与删除；
     // 二者都在同一 #status（页头右上角），不另造通知组件。
     // silent（后台回填）时跳过整表重建与任何状态提示：用户没点按钮却看到报错会很莫名其妙，
     // 而且回填自身会重试，不需要用成功 / 失败文案打扰
     if (!opts.silent) {
       renderList();
-      setStatus(opts.successMsg || "配置已保存", "success");
+      setStatus(opts.successKey || "status.saved", "success", opts.successParams);
     }
   } catch (error) {
-    if (!opts.silent) setStatus(`保存失败：${error.message}`, "error");
+    if (!opts.silent) setStatus("status.saveFail", "error", { msg: error.message });
   }
-}
-
-function setStatus(text, type) {
-  el.status.textContent = text;
-  // type: "error" | "warn" | "success"（省略则为中性灰）；失败与校验不通过用提醒色，
-  // 让右上角状态一眼可辨，不必到表单里找问题
-  el.status.className = type ? `status ${type}` : "status";
 }
 
 // 复制到剪贴板：iframe 内 navigator.clipboard 可能受限或挂起（页面未聚焦时
@@ -1160,8 +1393,8 @@ function withTimeout(promise, ms) {
 }
 
 async function doFetch(url) {
-  if (!url) return setStatus("请先填写网址", "warn");
-  setStatus("抓取中…");
+  if (!url) return setStatus("status.urlRequired", "warn");
+  setStatus("status.fetching");
   setPreviewLoading(true);
   // 渲染期间先把预览隐掉：大文档同步建 shadow DOM 会整块重绘，直接显示会闪一下
   el.preview.style.opacity = "0";
@@ -1180,11 +1413,9 @@ async function doFetch(url) {
     // 新抓的页面与上一页无关：清掉上一轮点选区留下的候选、空提示复位、提示语回初始，
     // 否则换链接再抓，旧候选仍挂在列表、空提示被永久隐藏，误导用户以为还能用
     // 候选面板此刻可能正开着（上一轮点选过），裸清会「啪」地空掉——包进 animateList 收起过渡
-    animateList(el.candidates, () => {
-      el.candidates.innerHTML = "";
-    });
+    clearCandidates();
     el.pickEmpty.style.display = "";
-    el.hint.textContent = INITIAL.hint;
+    setHint("hint.default");
     el.url.value = url;
     currentUrl = url;
     currentTitle = (data && data.title) || "";
@@ -1197,9 +1428,8 @@ async function doFetch(url) {
       // Markdown 源：整篇监控，无需选区域，直接解锁保存
       currentSelector = "";
       el.pick.disabled = true;
-      el.selectorHint.textContent = "Markdown 源：已自动整篇监控，无需选取区域";
-      el.matchMeta.textContent = "";
-      el.matchText.textContent = "Markdown 原文即监控内容（点预览右上角「原文」可查看）";
+      setSelectorHint("match.mdMonitored");
+      setMatch(null, null, "match.mdRaw");
       el.matchCollapse.classList.remove("open");
       // 保存文档按钮位於「选择器候选」面板内：Markdown 虽无需选区，仍需它把当前
       // 文档加入列表，故保持该面板展开；同时隐藏与选区无关的空提示与候选，避免误导
@@ -1207,29 +1437,28 @@ async function doFetch(url) {
       el.pickEmpty.style.display = "none";
       el.candidates.innerHTML = "";
       el.saveDoc.disabled = false;
-      el.saveDoc.title = "整篇 Markdown 源，无需选区，点击保存文档";
-      el.hint.textContent =
-        "Markdown 源已按技术文档渲染；监控的是整篇原文，点预览右上角可切到「原文」核对。";
-      setStatus("已加载 Markdown 源（整篇监控，无需选区）", "success");
+      el.saveDoc.title = t("pick.saveDocTitleMd");
+      setHint("hint.mdSource");
+      setStatus("status.mdLoaded", "success");
     } else {
       highlightMatches(currentSelector.trim());
       el.pick.disabled = false;
       // 复位 Markdown 分支改过的提示文案，避免切回 HTML 源后残留「整篇 Markdown」措辞
-      el.saveDoc.title = "先选取一个区域（点选候选）再保存文档";
+      el.saveDoc.title = t("pick.saveDocTitle");
       // 没抓到页面就无从选区域、也无从判断监控什么，这两块先不露出来
       el.pickCollapse.classList.add("open");
       if (!data.textLength || data.textLength < 500) {
-        setStatus("抓到的正文很少，该页面可能需要 JS 渲染，无法可视化选取", "warn");
+        setStatus("status.fewText", "warn");
       } else {
-        setStatus(`已加载（正文 ${data.textLength} 字符）`);
+        setStatus("status.fetched", "", { n: data.textLength });
       }
-      // 后端静默探到官方 .md 源：直接在右上角状态栏提示改用 .md
-      // （不向会话发消息、不开额外横幅）——抓取即提示，用户手动改地址即可
+      // 后端静默探到官方 .md 源：状态栏只提示动作，不拼完整链接
+      // （长 URL 会把顶栏撑破）；点动作自动填地址栏并抓取
       if (data && data.mdSource && data.mdSource.url) {
-        setStatus(
-          `检测到官方 Markdown 源：${data.mdSource.url}，建议改成它以获得更稳定的监控`,
-          "warn"
-        );
+        setStatus("status.mdSource", "warn", null, {
+          key: "status.mdSourceAction",
+          url: data.mdSource.url,
+        });
       }
     }
     showForm();
@@ -1247,7 +1476,7 @@ async function doFetch(url) {
   } catch (error) {
     setPreviewLoading(false);
     el.preview.style.opacity = "1";
-    setStatus(`抓取失败：${error.message}`, "error");
+    setStatus("status.fetchFail", "error", { msg: error.message });
   }
 }
 
@@ -1281,18 +1510,18 @@ el.mdViewSource.addEventListener("click", () => {
 
 el.pick.addEventListener("click", () => {
   selecting = !selecting;
-  el.pick.textContent = selecting ? "点页面选区" : "选取区域";
+  el.pick.textContent = selecting ? t("header.picking") : t("header.pick");
   if (!selecting && hovered) hovered.style.outline = "";
 });
 
 el.save.addEventListener("click", async () => {
   commitDraft();
-  if (!currentDocs.length) return setStatus("请先抓取至少一个文档", "warn");
+  if (!currentDocs.length) return setStatus("status.needDoc", "warn");
   // 选择器为必填：任一篇没选区域就拦下，确保落盘的每条文档都有明确监控范围
   // 选择器为必填：任一篇非 Markdown 文档没选区域就拦下，确保落盘的每条文档都有明确监控范围。
   // Markdown 源（地址以 .md 结尾）整篇监控，无需选择器，放行。
   if (currentDocs.some((d) => !d.selector && !isMarkdownUrl(d.url))) {
-    return setStatus("每篇非 Markdown 文档都必须选择一个选择器：点选候选后点「保存文档」", "warn");
+    return setStatus("status.needSelector", "warn");
   }
   const name = el.name.value.trim();
   // 编辑已有项时沿用原标识：换了网址也还是同一条记录，否则会分裂成两条；
@@ -1301,7 +1530,7 @@ el.save.addEventListener("click", async () => {
   const id = editingId || nextId(firstUrl);
   // 重名检测：非空名称不能与其它监控项重复（按 id 排除自身改名），避免列表里出现两个同名项分不清
   if (name && targets.some((t) => t.id !== id && (t.name || "") === name)) {
-    return setStatus(`名称「${name}」已存在，请换一个`, "warn");
+    return setStatus("status.nameExists", "warn", { name });
   }
   const record = {
     id,
@@ -1395,6 +1624,51 @@ el.reset.addEventListener("click", resetPage);
 
 /* ---------- 启动 ---------- */
 
+/* ---------- 语言切换 ---------- */
+
+// 面板切换语言时 bridge.onContext 会回调：静态文案重扫，动态列表和最近一次状态原地重绘。
+// 输入框、展开状态、已加载数据都在内存里，不重新请求接口。
+let lastLocale = null;
+
+function refreshLocale() {
+  const locale = bridge?.getLocale?.() || "zh-CN";
+  // 主题 / 尺寸等 context 更新也会触发 onContext，只有语言真的变了才值得整页重绘
+  if (locale === lastLocale) return;
+  lastLocale = locale;
+  applyStaticI18n();
+  // 「选取区域」按钮的文案由 selecting 状态驱动，静态重扫后要按当前状态补回
+  el.pick.textContent = t(selecting ? "header.picking" : "header.pick");
+  if (lastStatus) setStatus(lastStatus.key, lastStatus.type, lastStatus.params, lastStatus.action);
+  if (lastHint) setHint(lastHint.key, lastHint.params);
+  if (lastSelectorHint) setSelectorHint(lastSelectorHint.key, lastSelectorHint.params);
+  if (lastMatch) {
+    setMatch(
+      lastMatch.metaKey,
+      lastMatch.metaParams,
+      lastMatch.textKey,
+      lastMatch.textParams,
+      lastMatch.textRaw,
+    );
+  }
+  el.saveDoc.title = t(currentIsMarkdown ? "pick.saveDocTitleMd" : "pick.saveDocTitle");
+  renderSessionOptions();
+  renderSessionChips();
+  renderList();
+  renderDocList();
+  const label = editingId ? el.name.value.trim() || editingId : "";
+  setFormMode(label);
+  if (lastCandidateList) renderCandidates(lastCandidateList);
+  if (changelogLoaded) {
+    if (changelogRecords.length) {
+      el.chList.replaceChildren();
+      changelogRecords.forEach((r) => el.chList.appendChild(renderRecord(r)));
+    } else {
+      renderChangelogEmpty();
+    }
+  }
+  if (lastChStatus) setChStatus(lastChStatus.key, lastChStatus.kind, lastChStatus.params);
+}
+
 // 列表自己跑，不与框架互相等待：拿到就展开，拿不到也标失败态由顶栏说明
 async function loadTargets() {
   try {
@@ -1405,7 +1679,7 @@ async function loadTargets() {
     renderSessionOptions();
   } catch (error) {
     listFailed = true;
-    setStatus(`监控项加载失败：${error.message}`, "error");
+    setStatus("status.targetsFail", "error", { msg: error.message });
   }
   listLoaded = true;
   el.listSpinner.remove();
@@ -1415,22 +1689,31 @@ async function loadTargets() {
 
 /* ---------- 变更记录标签页 ---------- */
 
-function setChStatus(text, kind) {
-  el.chStatus.textContent = text || "";
+let lastChStatus = null;
+
+function setChStatus(key, kind, params = null) {
+  if (!key) {
+    lastChStatus = null;
+    el.chStatus.textContent = "";
+    el.chStatus.className = "status";
+    return;
+  }
+  lastChStatus = { key, kind, params };
+  el.chStatus.textContent = t(key, params);
   el.chStatus.className = "status" + (kind ? " " + kind : "");
 }
 
 function renderChangelogEmpty() {
   const p = document.createElement("p");
   p.className = "ch-empty";
-  p.textContent = "暂无变更记录。Watchdoc 检测到文档变化并推送后，这里会按时间线展示。";
+  p.textContent = t("changelog.empty");
   el.chList.replaceChildren(p);
 }
 
 function renderChangelogFail() {
   const p = document.createElement("p");
   p.className = "ch-fail";
-  p.textContent = "加载失败，请刷新重试。";
+  p.textContent = t("common.loadFail");
   el.chList.replaceChildren(p);
 }
 
@@ -1458,12 +1741,12 @@ function renderDiff(text) {
       if (prevOldEnd !== null && os > prevOldEnd + 1) {
         const sep = document.createElement("span");
         sep.className = "diff-sep";
-        sep.textContent = `⋯ 中间省略 ${os - prevOldEnd - 1} 行 ⋯`;
+        sep.textContent = t("changelog.diffOmitMiddle", { n: os - prevOldEnd - 1 });
         pre.appendChild(sep);
       } else if (prevOldEnd === null && os > 1) {
         const sep = document.createElement("span");
         sep.className = "diff-sep";
-        sep.textContent = `⋯ 开头省略 ${os - 1} 行 ⋯`;
+        sep.textContent = t("changelog.diffOmitStart", { n: os - 1 });
         pre.appendChild(sep);
       }
       oldNo = os;
@@ -1541,7 +1824,7 @@ function makeOrigBlock(label, text) {
   l.textContent = label;
   const pre = document.createElement("pre");
   pre.className = "orig-text";
-  pre.textContent = text || "（无内容）";
+  pre.textContent = text || t("changelog.noContent");
   block.append(l, pre);
   return block;
 }
@@ -1551,9 +1834,9 @@ function renderDoc(d) {
   wrap.className = "record-doc";
   const name = document.createElement("div");
   name.className = "record-doc-name";
-  name.textContent = d.name || d.url || "(未命名文档)";
+  name.textContent = d.name || d.url || t("changelog.unnamedDoc");
   name.style.cursor = "pointer";
-  name.title = "点击展开 / 收起";
+  name.title = t("changelog.expandDoc");
   name.setAttribute("role", "button");
   name.setAttribute("tabindex", "0");
   name.setAttribute("aria-expanded", "false");
@@ -1570,13 +1853,13 @@ function renderDoc(d) {
     url.type = "button";
     url.className = "record-doc-url";
     url.textContent = d.url;
-    url.title = "点击复制链接";
+    url.title = t("changelog.copyLink");
     url.addEventListener("click", async (e) => {
       e.stopPropagation();
       const ok = await copyText(d.url);
       // 不新增浮层弹窗：直接在按钮上做内联反馈，1.5s 后还原为链接地址。
       // 顶栏右侧的通知能力插件页 bridge 无法调用，故用页内轻量提示替代。
-      url.textContent = ok ? "已复制 ✓" : "复制失败，请手动复制";
+      url.textContent = ok ? t("changelog.copied") : t("changelog.copyFail");
       url.classList.toggle("copied", ok);
       url.classList.toggle("copy-fail", !ok);
       setTimeout(() => {
@@ -1605,7 +1888,7 @@ function renderDoc(d) {
     const btnOrig = document.createElement("button");
     btnOrig.type = "button";
     btnOrig.className = "doc-view-btn";
-    btnOrig.textContent = "前后原文";
+    btnOrig.textContent = t("changelog.viewOrig");
     btnOrig.dataset.view = "orig";
     toggle.append(btnDiff, btnOrig);
 
@@ -1619,8 +1902,8 @@ function renderDoc(d) {
     origView.dataset.view = "orig";
     origView.hidden = true;
     const { before, after } = splitBeforeAfter(d.diff);
-    origView.appendChild(makeOrigBlock("变更前", before));
-    origView.appendChild(makeOrigBlock("变更后", after));
+    origView.appendChild(makeOrigBlock(t("changelog.before"), before));
+    origView.appendChild(makeOrigBlock(t("changelog.after"), after));
 
     function switchView(v) {
       toggle
@@ -1678,7 +1961,7 @@ function renderSummary(text, label) {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "summary-toggle";
-  toggle.textContent = "展开";
+  toggle.textContent = t("common.expand");
   toggle.hidden = true; // 默认隐藏，测量到溢出再显示
   wrap.appendChild(toggle);
 
@@ -1708,7 +1991,7 @@ function renderSummary(text, label) {
 
   toggle.addEventListener("click", () => {
     const collapsed = p.classList.toggle("collapsed");
-    toggle.textContent = collapsed ? "展开" : "收起";
+    toggle.textContent = collapsed ? t("common.expand") : t("common.collapse");
     toggle.setAttribute("aria-expanded", String(!collapsed));
   });
   toggle.setAttribute("aria-expanded", "false");
@@ -1724,7 +2007,7 @@ function renderRecord(r) {
   head.className = "record-head";
   const target = document.createElement("span");
   target.className = "record-target";
-  target.textContent = r.target_name || r.target_id || "未命名监控项";
+  target.textContent = r.target_name || r.target_id || t("changelog.unnamedTarget");
   const time = document.createElement("span");
   time.className = "record-time";
   time.textContent = r.time || "";
@@ -1734,7 +2017,7 @@ function renderRecord(r) {
   // 优先日志摘要；无则回退普通推送总结。没有任一项则不渲染摘要块。
   const logText = r.log_summary || r.summary || "";
   if (logText) {
-    const label = r.log_summary ? "日志摘要" : r.summary ? "AI 总结" : "";
+    const label = r.log_summary ? t("changelog.summaryLog") : r.summary ? t("changelog.summaryAI") : "";
     card.appendChild(renderSummary(logText, label));
   }
   if (r.docs && r.docs.length) {
@@ -1755,12 +2038,12 @@ async function fillChangelogTargetFilter() {
     el.chTarget.replaceChildren();
     const all = document.createElement("option");
     all.value = "";
-    all.textContent = "全部监控项";
+    all.textContent = t("changelog.filterAll");
     el.chTarget.appendChild(all);
-    items.forEach((t) => {
+    items.forEach((item) => {
       const opt = document.createElement("option");
-      opt.value = t.id != null ? String(t.id) : "";
-      opt.textContent = t.name || t.id || "(未命名)";
+      opt.value = item.id != null ? String(item.id) : "";
+      opt.textContent = item.name || item.id || t("changelog.unnamed");
       el.chTarget.appendChild(opt);
     });
     if (current) el.chTarget.value = current;
@@ -1773,11 +2056,12 @@ async function loadChangelog(reset) {
   if (changelogLoading) return;
   if (reset) {
     changelogOffset = 0;
+    changelogRecords = [];
     el.chList.replaceChildren();
     el.chMore.hidden = true;
   }
   changelogLoading = true;
-  setChStatus("加载中…", "");
+  setChStatus("common.loading");
   try {
     const target = el.chTarget.value || "";
     if (reset) await fillChangelogTargetFilter();
@@ -1792,19 +2076,21 @@ async function loadChangelog(reset) {
     if (changelogOffset === 0 && records.length === 0) {
       renderChangelogEmpty();
     } else {
-      records.forEach((r) => el.chList.appendChild(renderRecord(r)));
+      records.forEach((r) => {
+        changelogRecords.push(r);
+        el.chList.appendChild(renderRecord(r));
+      });
     }
     changelogOffset += records.length;
     el.chMore.hidden = changelogOffset >= changelogTotal;
-    setChStatus(
-      records.length === 0 && changelogOffset === 0
-        ? ""
-        : `共 ${changelogTotal} 条`,
-      records.length === 0 && changelogOffset === 0 ? "" : "success",
-    );
+    if (records.length === 0 && changelogOffset === 0) {
+      setChStatus(null);
+    } else {
+      setChStatus("changelog.total", "success", { n: changelogTotal });
+    }
     changelogLoaded = true;
   } catch (e) {
-    setChStatus(`加载失败：${e.message}`, "error");
+    setChStatus("changelog.loadStatusFail", "error", { msg: e.message });
     if (changelogOffset === 0) renderChangelogFail();
   } finally {
     changelogLoading = false;
@@ -1864,21 +2150,23 @@ let bootTimedOut = false;
 const bootTimer = setTimeout(() => {
   bootTimedOut = true;
   document.documentElement.removeAttribute("data-booting");
-  setStatus("初始化超时：插件接口没有响应，请刷新页面重试", "error");
+  setStatus("status.bootTimeout", "error");
 }, BOOT_TIMEOUT_MS);
 
 try {
   // bridge.ready() 只是等上下文注入，几乎瞬时，框架随即淡入
   await bridge.ready();
   clearTimeout(bootTimer);
+  applyStaticI18n();
   resetPage();
   // 兜底已经把页面露出来了，就别再用空状态盖掉那行超时提示
   if (!bootTimedOut) document.documentElement.removeAttribute("data-booting");
   applyPageBackground();
   initTabs();
+  bridge.onContext(() => refreshLocale());
   await Promise.all([loadTargets(), loadSessions()]);
 } catch (error) {
   clearTimeout(bootTimer);
   document.documentElement.removeAttribute("data-booting");
-  if (!bootTimedOut) setStatus(`初始化失败：${error.message}`, "error");
+  if (!bootTimedOut) setStatus("status.initFail", "error", { msg: error.message });
 }

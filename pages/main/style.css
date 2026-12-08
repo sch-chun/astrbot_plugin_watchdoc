@@ -72,6 +72,10 @@ body {
   align-items: center;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+  /* 顶栏本身是 tab-panel（flex column）的子项，默认 min-width:auto 会被
+     “输入框 + 按钮 + 状态栏”的最小内容宽度撑开，导致整页横向溢出；
+     显式归零后才能让内部 flex 子项按面板宽度收缩 */
+  min-width: 0;
   /* 顶栏背景半透明（不磨砂）：回到此前被误降前的 72%，背景图透出使 #url 磨砂生效 */
   background: var(--glass-bg);
 }
@@ -145,6 +149,36 @@ button.primary {
 .status {
   color: var(--muted);
   white-space: nowrap;
+  /* 顶栏里允许被压缩：长提示单行省略，完整文案由 JS 放在 title 里悬停查看；
+     max-width 防止状态文案把 URL 输入框挤到 0 宽。说明文字可省略，动作链接不缩 */
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(45%, 560px);
+}
+
+.status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-action {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.status-action:hover {
+  color: var(--text);
 }
 
 /* 右上角状态按严重程度配色：失败=红、校验警告=琥珀、成功=强调绿，中性保持灰 */
@@ -1030,6 +1064,16 @@ ul {
   color: #ffffff;
 }
 
+/* 英文 / 俄文没有逐字竖排的阅读习惯：让整词沿 90° 侧躺，
+   而不是把每个字母正着堆起来。中文 / 日文继续用 upright 竖排。 */
+html:lang(en) .app-title,
+html:lang(en) .tab,
+html:lang(ru) .app-title,
+html:lang(ru) .tab {
+  text-orientation: sideways;
+  letter-spacing: 1px;
+}
+
 [data-theme="dark"] .tab.active {
   color: #04251c;
 }
@@ -1040,6 +1084,9 @@ ul {
 .tab-panel {
   flex: 1;
   min-height: 0;
+  /* 与 .bar 同理：flex row 里的面板也要显式压掉 auto 最小宽度，
+     否则顶栏/预览的长内容会把整个 app 横向撑开 */
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }

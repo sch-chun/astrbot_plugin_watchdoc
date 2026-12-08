@@ -10,16 +10,16 @@
     <!-- 配置页背景层：仅在配置了背景图时由 JS 注入图片 + 透明度/模糊度；默认仅显示主题底色，不显空 -->
     <div id="page-bg"><div id="page-bg-img"></div></div>
     <div class="app">
-      <nav class="tabs" aria-label="功能切换">
+      <nav class="tabs" aria-label="功能切换" data-i18n-aria="a11y.tabs">
         <h1 class="app-title">Watchdoc</h1>
-        <button type="button" class="tab active" data-tab="config">配置</button>
-        <button type="button" class="tab" data-tab="changelog">变更记录</button>
+        <button type="button" class="tab active" data-tab="config" data-i18n="tabs.config">配置</button>
+        <button type="button" class="tab" data-tab="changelog" data-i18n="tabs.changelog">变更记录</button>
       </nav>
       <div class="tab-panel" data-panel="config">
       <header class="bar">
-      <input id="url" type="text" placeholder="输入文档地址，例如 https://docs.example.com/api" />
-      <button id="fetch" class="primary">抓取</button>
-      <button id="pick" disabled>选取区域</button>
+      <input id="url" type="text" placeholder="输入文档地址，例如 https://docs.example.com/api" data-i18n-placeholder="header.urlPlaceholder" />
+      <button id="fetch" class="primary" data-i18n="header.fetch">抓取</button>
+      <button id="pick" disabled data-i18n="header.pick">选取区域</button>
       <span id="status" class="status"></span>
     </header>
 
@@ -29,42 +29,42 @@
           <div id="preview" class="preview-host"></div>
           <!-- Markdown 源视图切换：抓取 .md 后浮现在预览区右上角，「渲染」=技术文档版式，「原文」=将被监控的文本 -->
           <div id="md-view-toggle" class="md-view-toggle" hidden>
-            <button type="button" id="md-view-doc" class="on">渲染</button>
-            <button type="button" id="md-view-source">原文</button>
+            <button type="button" id="md-view-doc" class="on" data-i18n="preview.mdRender">渲染</button>
+            <button type="button" id="md-view-source" data-i18n="preview.mdSource">原文</button>
           </div>
           <div id="preview-loading" class="loading">
             <div class="spinner"></div>
-            <span>正在抓取…</span>
+            <span data-i18n="preview.loading">正在抓取…</span>
           </div>
         </div>
         <div class="collapse match-pop" id="match-collapse">
           <div class="collapse-inner">
-            <div id="match-handle" class="handle-h" title="拖动调整命中内容区高度"></div>
+            <div id="match-handle" class="handle-h" title="拖动调整命中内容区高度" data-i18n-title="preview.resizeMatch"></div>
             <div class="match-box">
               <div class="match-head">
-                <span class="match-title">选择器命中内容</span>
+                <span class="match-title" data-i18n="match.title">选择器命中内容</span>
                 <span id="match-meta" class="muted small"></span>
               </div>
-              <pre id="match-text" class="match-text">抓取页面后，这里显示选择器实际会监控到的全文</pre>
+              <pre id="match-text" class="match-text" data-i18n="match.empty">抓取页面后，这里显示选择器实际会监控到的全文</pre>
             </div>
           </div>
         </div>
-        <div id="hint" class="hint">
+        <div id="hint" class="hint" data-i18n="hint.default">
           输入网址并抓取，然后点「选取区域」，在页面上点选要监控的正文块。
         </div>
       </section>
 
-      <div id="layout-handle" class="handle-v" title="拖动调整右侧栏宽度"></div>
+      <div id="layout-handle" class="handle-v" title="拖动调整右侧栏宽度" data-i18n-title="preview.resizeSide"></div>
 
       <aside id="side" class="side">
         <div class="collapse" id="pick-collapse">
           <div class="collapse-inner">
             <div class="panel" id="pick-panel">
-              <h2>选择器候选</h2>
-              <p id="pick-empty" class="muted">尚未选取任何区域。</p>
+              <h2 data-i18n="pick.title">选择器候选</h2>
+              <p id="pick-empty" class="muted" data-i18n="pick.empty">尚未选取任何区域。</p>
               <ul id="candidates" class="candidates"></ul>
-              <p id="f-selector-hint" class="muted small">抓取页面后，这里会显示选择器命中了什么</p>
-              <button id="save-doc" type="button" class="primary" disabled title="先选取一个区域（点选候选）再保存文档">保存文档</button>
+              <p id="f-selector-hint" class="muted small" data-i18n="pick.selectorHint">抓取页面后，这里会显示选择器命中了什么</p>
+              <button id="save-doc" type="button" class="primary" disabled title="先选取一个区域（点选候选）再保存文档" data-i18n="pick.saveDoc" data-i18n-title="pick.saveDocTitle">保存文档</button>
             </div>
           </div>
         </div>
@@ -72,36 +72,37 @@
         <div class="collapse" id="form-collapse">
           <div class="collapse-inner">
             <div class="panel" id="form-panel">
-              <h2 id="form-title">新建监控项</h2>
-              <label>名称<input id="f-name" type="text" placeholder="显示名称" /></label>
-              <h3 class="sub-head">已添加文档</h3>
+              <h2 id="form-title" data-i18n="form.new">新建监控项</h2>
+              <label><span data-i18n="form.name">名称</span><input id="f-name" type="text" placeholder="显示名称" data-i18n-placeholder="form.namePlaceholder" /></label>
+              <h3 class="sub-head" data-i18n="form.docs">已添加文档</h3>
               <ul id="doc-list" class="doc-list"></ul>
-              <button id="add-doc" type="button" class="add-doc-btn">+ 新增文档</button>
-              <label>推送会话
+              <button id="add-doc" type="button" class="add-doc-btn" data-i18n="form.addDoc">+ 新增文档</button>
+              <label>
+                <span data-i18n="form.sessions">推送会话</span>
                 <select id="f-session-select"></select>
               </label>
               <div id="f-sessions" class="chips"></div>
               <div class="row">
-                <input id="f-session-manual" type="text" placeholder="手动填 UMO" />
-                <button id="add-session">添加</button>
+                <input id="f-session-manual" type="text" placeholder="手动填 UMO" data-i18n-placeholder="form.sessionPlaceholder" />
+                <button id="add-session" data-i18n="form.addSession">添加</button>
               </div>
-              <p class="muted small">可添加多个，变更会推送到每一个；留空则只落盘</p>
-              <label>任务指令<textarea id="f-instruction" rows="3" placeholder="清空则回到内置默认指令"></textarea></label>
-              <p class="muted small">随 diff 一起送给模型，默认是「总结变化 / 影响 / 需做的调整」，可改成自己关心的角度</p>
+              <p class="muted small" data-i18n="form.sessionHint">可添加多个，变更会推送到每一个；留空则只落盘</p>
+              <label><span data-i18n="form.instruction">任务指令</span><textarea id="f-instruction" rows="3" placeholder="清空则回到内置默认指令" data-i18n-placeholder="form.instructionPlaceholder"></textarea></label>
+              <p class="muted small" data-i18n="form.instructionHint">随 diff 一起送给模型，默认是「总结变化 / 影响 / 需做的调整」，可改成自己关心的角度</p>
               <div class="row">
-                <label class="inline"><input id="f-enabled" type="checkbox" checked />启用</label>
+                <label class="inline"><input id="f-enabled" type="checkbox" checked /><span data-i18n="common.enabled">启用</span></label>
                 <span class="spacer"></span>
-                <button id="save-item" class="primary" disabled>保存</button>
-                <button id="reset-item">清空</button>
+                <button id="save-item" class="primary" disabled data-i18n="common.save">保存</button>
+                <button id="reset-item" data-i18n="common.clear">清空</button>
               </div>
-              <p class="muted small">保存后立即写入插件存储并生效</p>
+              <p class="muted small" data-i18n="form.saveHint">保存后立即写入插件存储并生效</p>
             </div>
           </div>
         </div>
 
         <div class="panel">
           <h2 class="panel-head">
-            已配置
+            <span data-i18n="list.title">已配置</span>
             <span id="list-spinner" class="spinner sm" aria-hidden="true"></span>
           </h2>
           <div id="list-slot" class="list-slot">
@@ -114,27 +115,27 @@
 
       <div class="tab-panel" data-panel="changelog" hidden>
         <header class="ch-bar">
-          <strong class="ch-title">变更记录</strong>
-          <select id="ch-target" class="ch-target" aria-label="按监控项筛选">
-            <option value="">全部监控项</option>
+          <strong class="ch-title" data-i18n="changelog.title">变更记录</strong>
+          <select id="ch-target" class="ch-target" aria-label="按监控项筛选" data-i18n-aria="changelog.filterAria">
+            <option value="" data-i18n="changelog.filterAll">全部监控项</option>
           </select>
-          <button type="button" id="ch-refresh" class="ch-refresh">刷新</button>
+          <button type="button" id="ch-refresh" class="ch-refresh" data-i18n="common.refresh">刷新</button>
           <span id="ch-status" class="status"></span>
         </header>
         <main class="ch-main">
           <div id="ch-list" class="timeline"></div>
-          <button type="button" id="ch-more" class="more-btn" hidden>加载更多</button>
+          <button type="button" id="ch-more" class="more-btn" hidden data-i18n="changelog.more">加载更多</button>
         </main>
       </div><!-- /tab-panel[data-panel=changelog] -->
     </div><!-- /app -->
 
     <div class="modal-overlay" id="confirm-modal">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-        <h3 class="modal-title" id="confirm-title">删除监控项</h3>
+        <h3 class="modal-title" id="confirm-title" data-i18n="confirm.deleteTitle">删除监控项</h3>
         <p class="modal-body" id="confirm-text"></p>
         <div class="modal-actions">
-          <button type="button" id="confirm-cancel" class="modal-btn">取消</button>
-          <button type="button" id="confirm-ok" class="modal-btn danger">删除</button>
+          <button type="button" id="confirm-cancel" class="modal-btn" data-i18n="common.cancel">取消</button>
+          <button type="button" id="confirm-ok" class="modal-btn danger" data-i18n="common.delete">删除</button>
         </div>
       </div>
     </div>

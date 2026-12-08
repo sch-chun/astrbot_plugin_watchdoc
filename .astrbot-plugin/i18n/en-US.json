@@ -1,0 +1,240 @@
+{
+  "metadata": {
+    "display_name": "Watchdoc",
+    "short_desc": "Periodically fetches target docs, generates a diff on change, summarizes with AI, and pushes to chosen sessions.",
+    "desc": "Periodically fetches target docs, generates a diff on change, has AI summarize it, and pushes to configured sessions. Zero token spend when nothing changes."
+  },
+  "config": {
+    "cron": {
+      "description": "Check interval",
+      "hint": "Five-field cron; every 6 hours by default. The job appears on the dashboard's Scheduled Tasks page: created automatically when targets exist, removed when they're cleared. Changes take effect after a plugin reload or when targets are saved. Add targets on the plugin detail page under 'Watchdoc Config'."
+    },
+    "summary_provider": {
+      "description": "Model for summarization",
+      "hint": "Leave empty to use AstrBot's default chat model."
+    },
+    "enable_log_summary": {
+      "description": "Standalone log summary",
+      "hint": "When on, besides the per-persona push summaries, Watchdoc calls the model once more with the full diff (including unchanged parts, with no session persona or history) to produce a one-line log summary shown in the change records. When off, change records reuse the push summary from any session. Note: enabling this costs one extra model call."
+    },
+    "log_summary_provider": {
+      "description": "Log summary model",
+      "hint": "Leave empty to use AstrBot's default chat model; you can also pick a lighter model just for log summaries."
+    },
+    "max_history": {
+      "description": "Change records kept per target",
+      "hint": "Older records are deleted automatically beyond this limit."
+    },
+    "use_session_persona": {
+      "description": "Include session persona",
+      "hint": "Generate a summary per persona active on each push session; sessions sharing a persona share one summary. When off, all sessions share a single persona-free summary."
+    },
+    "livingmemory_top_k": {
+      "description": "Memories recalled from LivingMemory",
+      "hint": "0 disables long-term memory reference (default). Above 0, Watchdoc recalls the N most recent relevant memories from LivingMemory as context when summarizing doc changes, where N is this value. Requires the LivingMemory plugin installed and enabled; whether memories can be recalled also depends on LivingMemory's own scope and allowlist settings."
+    },
+    "agent_max_steps": {
+      "description": "Agent max steps",
+      "hint": "0 disables the Agent loop (default); above 0 enables it. At the limit AstrBot removes the tools and asks the model to wrap up. At 16 or above it also adds early wrap-up reminders at 80% / 90% / 95% usage."
+    },
+    "history_rounds": {
+      "description": "Conversation history rounds referenced",
+      "hint": "0 = off (one summary shared per persona); -1 = unlimited (all conversation); >0 = the latest N rounds (roughly one user + one assistant message per round, i.e. the latest 2N messages)."
+    },
+    "ignore_patterns": {
+      "description": "Global ignore rules",
+      "hint": "Regular expressions: matching content is removed from the text during normalization. Only add these once you've confirmed the page has dynamic noise."
+    },
+    "proxy_url": {
+      "description": "Proxy address",
+      "hint": "Proxy used when fetching pages (http(s)), e.g. http://127.0.0.1:7890; host:port alone (e.g. 127.0.0.1:7890) also works and http:// is added automatically. Leave empty to use the system http_proxy/https_proxy, otherwise direct; falls back to direct automatically when the proxy is unavailable."
+    },
+    "page_background": {
+      "description": "Config page background image",
+      "hint": "Set a background image for the Watchdoc config page; leave empty to show none. Single image only; keep it to a few MB, as large images slow down page load."
+    },
+    "page_background_opacity": {
+      "description": "Background image opacity",
+      "hint": "Background image opacity (0 = fully transparent, 1 = fully opaque); only applies when a background image is set."
+    },
+    "page_background_blur": {
+      "description": "Background image blur",
+      "hint": "Background image blur radius (pixels); only applies when a background image is set."
+    },
+    "send_meme": {
+      "description": "Send a meme after summarizing",
+      "hint": "When on, each time Watchdoc pushes a doc-change summary it also sends a meme according to meme_manager's settings (meme_manager must be installed and enabled, with its meme-picking feature on). Note: a meme is not guaranteed every time — whether one is actually sent also depends on meme_manager's send probability and pick result; if meme_manager has 'send memes only via tools' enabled, this switch has no effect."
+    }
+  },
+  "views": {
+    "main": {
+      "title": "Watchdoc",
+      "description": "Configure the docs to watch and review the change history.",
+      "ui": {
+        "a11y": {
+          "tabs": "Switch sections"
+        },
+        "tabs": {
+          "config": "Config",
+          "changelog": "Changes"
+        },
+        "header": {
+          "urlPlaceholder": "Enter a document URL, e.g. https://docs.example.com/api",
+          "fetch": "Fetch",
+          "pick": "Pick region",
+          "picking": "Click a region"
+        },
+        "preview": {
+          "loading": "Fetching…",
+          "mdRender": "Rendered",
+          "mdSource": "Raw",
+          "resizeMatch": "Drag to resize the selector match panel",
+          "resizeSide": "Drag to resize the right sidebar"
+        },
+        "match": {
+          "title": "Selector matches",
+          "empty": "Once a page is fetched, the full text this selector will watch appears here.",
+          "noShadow": "Fetch a page first to preview selector matches.",
+          "noSelector": "No selector selected yet — pick a candidate region.",
+          "invalidSelector": "Invalid selector syntax",
+          "invalid": "(Invalid selector syntax)",
+          "noElements": "No elements matched",
+          "noText": "(The matched elements have no text content)",
+          "meta": "{count} matches · {chars} characters",
+          "highlighted": "{count} matches highlighted in the preview",
+          "mdMonitored": "Markdown source: the whole document is monitored automatically; no region selection needed.",
+          "mdRaw": "The raw Markdown is what gets watched (switch to 'Raw' in the preview's top-right corner to inspect it)."
+        },
+        "hint": {
+          "default": "Enter a URL and fetch it, then click 'Pick region' and select the body block you want to watch.",
+          "selected": "Selected <{tag}>. {advice}",
+          "selectedNoText": "Selected <{tag}>; it has no text content and cannot be watched. Pick a region that contains text.",
+          "pickExact": "Pick a candidate marked 'Exact' to fill the selector on the right.",
+          "allMulti": "Every candidate matches multiple regions; using one concatenates those blocks and is likely to pull in navigation or footers.",
+          "newDoc": "Enter a new document URL, fetch it, then pick a region.",
+          "mdSource": "The Markdown source is rendered as a technical document; the whole raw text is watched. Switch to 'Raw' in the preview's top-right corner to verify it."
+        },
+        "pick": {
+          "title": "Selector candidates",
+          "empty": "No region selected yet.",
+          "selectorHint": "After fetching a page, this shows what the selector matches.",
+          "saveDoc": "Save document",
+          "saveDocTitle": "Pick a region (choose a candidate) before saving the document.",
+          "saveDocTitleMd": "Whole Markdown source — no region needed; click to save the document.",
+          "gradeMulti": "Matches {count} places",
+          "gradeExact": "Exact",
+          "gradeAnchored": "Anchored",
+          "gradeWeak": "Fragile",
+          "countOne": "1 match",
+          "countMany": "{count} total",
+          "more": "Show more ({count})"
+        },
+        "form": {
+          "new": "New target",
+          "edit": "Edit: {name}",
+          "name": "Name",
+          "namePlaceholder": "Display name",
+          "docs": "Added documents",
+          "addDoc": "+ Add document",
+          "sessions": "Push sessions",
+          "sessionPlaceholder": "Enter UMO manually",
+          "addSession": "Add",
+          "sessionHint": "Add as many as you like; changes are pushed to each. Leave empty to only archive them.",
+          "instruction": "Task instruction",
+          "instructionPlaceholder": "Clear to restore the built-in default instruction",
+          "instructionHint": "Sent to the model together with the diff. The default is 'summarize changes / impact / adjustments needed'; customize it to focus on what matters to you.",
+          "saveHint": "Saved to plugin storage and applied immediately."
+        },
+        "list": {
+          "title": "Configured",
+          "empty": "No targets yet",
+          "meta": "{docs} docs · pushed to {sessions} sessions",
+          "deleteConfirm": "Delete target '{name}'? This cannot be undone.",
+          "deleted": "Deleted target '{name}'"
+        },
+        "session": {
+          "empty": "No push sessions configured",
+          "loading": "(Loading sessions…)",
+          "choose": "Select a session…",
+          "none": "No known sessions",
+          "loadFail": "Failed to load sessions: {msg}"
+        },
+        "doc": {
+          "empty": "No documents added yet",
+          "wholeMd": "Whole doc (Markdown)",
+          "noSelector": "(No region selected)",
+          "wholeMdTitle": "Watch the whole document",
+          "removeConfirm": "Remove document '{url}'?",
+          "needFetch": "Fetch the page (and optionally pick a region) before saving the document.",
+          "saved": "Document saved"
+        },
+        "changelog": {
+          "title": "Change log",
+          "filterAria": "Filter by target",
+          "filterAll": "All targets",
+          "more": "Load more",
+          "empty": "No changes yet. Once Watchdoc detects and pushes a document change, it will appear here on a timeline.",
+          "total": "{n} entries",
+          "loadStatusFail": "Failed to load: {msg}",
+          "unnamedTarget": "Unnamed target",
+          "unnamedDoc": "(Unnamed document)",
+          "unnamed": "(Unnamed)",
+          "summaryLog": "Log summary",
+          "summaryAI": "AI summary",
+          "viewOrig": "Before / after",
+          "before": "Before",
+          "after": "After",
+          "noContent": "(No content)",
+          "expandDoc": "Click to expand / collapse",
+          "copyLink": "Click to copy the link",
+          "copied": "Copied ✓",
+          "copyFail": "Copy failed — please copy manually",
+          "diffOmitMiddle": "⋯ {n} lines omitted ⋯",
+          "diffOmitStart": "⋯ {n} lines omitted at the start ⋯"
+        },
+        "confirm": {
+          "deleteTitle": "Delete target"
+        },
+        "status": {
+          "saved": "Configuration saved",
+          "saveFail": "Save failed: {msg}",
+          "urlRequired": "Enter a URL first",
+          "fetching": "Fetching…",
+          "fetched": "Loaded ({n} characters of body text)",
+          "mdLoaded": "Markdown source loaded (whole document watched; no region needed)",
+          "fewText": "Very little body text was fetched; the page may need JS rendering, so visual region picking is unavailable.",
+          "mdSource": "Official Markdown source available.",
+          "mdSourceAction": "Switch to its .md version",
+          "needDoc": "Fetch at least one document first",
+          "needSelector": "Every non-Markdown document needs a selector: pick a candidate, then click 'Save document'.",
+          "nameExists": "The name '{name}' already exists; choose another.",
+          "targetsFail": "Failed to load targets: {msg}",
+          "bootTimeout": "Initialization timed out: the plugin API did not respond. Refresh the page and try again.",
+          "initFail": "Initialization failed: {msg}",
+          "fetchFail": "Fetch failed: {msg}"
+        },
+        "common": {
+          "enabled": "Enabled",
+          "disabled": "Disabled",
+          "save": "Save",
+          "clear": "Clear",
+          "discard": "Discard",
+          "cancel": "Cancel",
+          "delete": "Delete",
+          "remove": "Remove",
+          "expand": "Expand",
+          "collapse": "Collapse",
+          "refresh": "Refresh",
+          "loading": "Loading…",
+          "loadFail": "Failed to load. Refresh the page and try again."
+        }
+      }
+    }
+  },
+  "pages": {
+    "main": {
+      "title": "Watchdoc",
+      "description": "Configure the docs to watch and review the change history."
+    }
+  }
+}
