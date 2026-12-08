@@ -61,6 +61,8 @@ def test_all_locale_files_exist_and_parse(locales):
 
 
 def test_leaf_keys_match_base(locales):
+    # bridge.t() 的回退链是 [locale, zh-CN, en-US]：日/俄缺键会落到中文而非英文，
+    # 因此四语必须保持同一组叶子键，不能只补单一语言。
     base = _leaf_keys(locales[BASE_LOCALE])
     assert base, "zh-CN 不应为空"
     for locale in LOCALES:

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ### Added
 
-- **四语 i18n**：补齐 `.astrbot-plugin/i18n/{zh-CN,en-US,ja-JP,ru-RU}.json`，覆盖插件描述、全部 15 个配置项的 description / hint、页面标题，以及配置页内部的 126 条 UI 文案（按钮、提示、空状态、候选/命中面板、变更记录时间线等）；面板切换语言时页面原地重绘，无需刷新。
+- **四语 i18n**：补齐 `.astrbot-plugin/i18n/{zh-CN,en-US,ja-JP,ru-RU}.json`，覆盖插件描述、全部 15 个配置项的 description / hint、页面标题，以及配置页内部的 127 条 UI 文案（按钮、提示、空状态、候选/命中面板、变更记录时间线等）；面板切换语言时页面原地重绘，无需刷新。
 - **四语 README**：新增 `docs/en`、`docs/ja`、`docs/ru` 三份译文，根 README 顶部加语言导航。
 - **i18n 一致性测试**：`tests/test_i18n.py` 校验四语叶子键一致、配置键与 `_conf_schema.json` 对齐、页面名与 `pages/` 目录对齐，并校验前端 UI 兜底表与 `views.main.ui` 同步、占位符一一对应、前端引用的 key 无遗漏，防止后续新增文案漏翻。
 
