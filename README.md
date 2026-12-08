@@ -1,3 +1,5 @@
+[English](docs/en/README.md) · [Русский](docs/ru/README.md) · [日本語](docs/ja/README.md) · 简体中文
+
 # Watchdoc
 
 > **盯住你依赖的外部文档，变了就告诉你变了什么。**  
@@ -6,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.0.0-green)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.1.0-green)](CHANGELOG.md)
 
 ---
 
@@ -60,6 +62,12 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 依赖（`beautifulsoup4` / `lxml` / `markitdown-no-magika`）会由 AstrBot 按 `requirements.txt` 自动安装。
 
 > 要求 **AstrBot 4.30.0 及以上**；1.0.0 起已移除旧版 `cron.events` 兼容层。
+
+---
+
+## 多语言
+
+插件文案跟随 AstrBot 面板语言切换，目前支持简体中文、English、日本語、Русский。插件描述、配置项说明、配置页标题以及全部页面 UI（按钮、提示、空状态、变更记录等）均已翻译；英文 / 俄文侧边栏标签按整词旋转 90° 排布，不逐字竖排。
 
 ---
 
@@ -152,7 +160,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 ## 开发
 
 ```bash
-pytest -q            # 113 条用例，全部离线，不依赖网络
+pytest -q            # 259 条用例，全部离线，不依赖网络
 ruff format . && ruff check .
 ```
 

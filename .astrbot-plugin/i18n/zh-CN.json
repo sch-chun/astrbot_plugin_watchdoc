@@ -1,4 +1,236 @@
 {
+  "metadata": {
+    "display_name": "Watchdoc",
+    "short_desc": "定时抓取目标文档，发现变化时生成 diff 并交给 AI 总结，推送到指定会话",
+    "desc": "定时抓取目标文档，发现变化时生成 diff 并交给 AI 总结，推送到指定会话；无变化时零 token 消耗。"
+  },
+  "config": {
+    "cron": {
+      "description": "检查周期",
+      "hint": "五段式 cron，默认每 6 小时一次。任务会出现在面板的定时任务页：有监控项时自动创建，清空监控项后自动撤掉，改动将在插件重载或保存监控项后按此处配置重置。监控项在插件详情页的「Watchdoc 配置」页面里添加"
+    },
+    "summary_provider": {
+      "description": "总结用模型",
+      "hint": "留空则使用 AstrBot 的默认对话模型"
+    },
+    "enable_log_summary": {
+      "description": "独立日志摘要",
+      "hint": "开启后，除了按人格生成的推送总结，Watchdoc 会额外用「全文 diff」（含未变动部分的完整 diff，不夹带任何会话人格或历史）调一次 AI，生成一句话日志摘要，展示在变更记录里。关闭时变更记录直接复用任意一个会话的推送总结。注意：开启会多消耗一次模型调用"
+    },
+    "log_summary_provider": {
+      "description": "日志摘要模型",
+      "hint": "留空则使用 AstrBot 的默认对话模型；也可指定一个更轻量的模型专门出日志摘要"
+    },
+    "max_history": {
+      "description": "变更记录保留条数",
+      "hint": "超过后最旧的记录自动删除"
+    },
+    "use_session_persona": {
+      "description": "带上会话人格",
+      "hint": "按每个推送会话当前生效的人格生成总结；人格相同的会话共用一份。关闭后所有会话共用一份不含人格的总结"
+    },
+    "livingmemory_top_k": {
+      "description": "LivingMemory 召回记忆条数",
+      "hint": "设为 0 关闭长期记忆参考（默认值）；大于 0 时，Watchdoc 总结文档变更时会从 LivingMemory 召回最近 N 条相关记忆作为上下文（N 即此处数值）。需已安装并启用 LivingMemory 插件；能否召回还取决于 LivingMemory 自己的作用域与白名单设置。"
+    },
+    "agent_max_steps": {
+      "description": "Agent 最大轮次",
+      "hint": "设为 0 关闭 Agent 循环（默认）；>0 时启用，达到上限 AstrBot 会拔掉工具让模型收尾。设为 16 及以上还会在用到 80% / 90% / 95% 时提前追加收尾提醒"
+    },
+    "history_rounds": {
+      "description": "参考会话对话历史轮数",
+      "hint": "0=关闭历史参考（按人格分组共用一份总结）；-1=不限制轮数（取全部对话）；>0=取最近 N 轮（每轮约含一条用户与一条助手消息，即取最近 2N 条消息）"
+    },
+    "ignore_patterns": {
+      "description": "全局忽略规则",
+      "hint": "正则表达式：在归一化阶段从文本中删除匹配内容。仅在确认页面存在动态噪音时添加"
+    },
+    "proxy_url": {
+      "description": "代理地址",
+      "hint": "抓取页面时使用的代理（http(s)），如 http://127.0.0.1:7890；也可只填 host:port（如 127.0.0.1:7890），会自动补 http://。留空则沿用系统 http_proxy/https_proxy，否则直连；代理不可用自动回退直连"
+    },
+    "page_background": {
+      "description": "配置页背景图",
+      "hint": "为 Watchdoc 配置页设置背景图；留空则不显示背景。仅支持单张图片，建议控制在数 MB 内，过大将拖慢页面加载"
+    },
+    "page_background_opacity": {
+      "description": "背景图不透明度",
+      "hint": "背景图的不透明度（0 完全透明，1 完全不透明）；仅在配置了背景图时生效"
+    },
+    "page_background_blur": {
+      "description": "背景图模糊度",
+      "hint": "背景图的模糊半径（像素）；仅在配置了背景图时生效"
+    },
+    "send_meme": {
+      "description": "总结后发送表情包",
+      "hint": "开启后，Watchdoc 每次推送文档变更总结时，会按 meme_manager 的配置额外发一张表情包（需已安装并启用 meme_manager，且其已开启表情包选图功能）。注意：表情包不一定每次都发——是否实际发送还取决于 meme_manager 的发送概率与选图结果；若 meme_manager 开启「仅通过工具发送表情」，此开关不会生效。"
+    }
+  },
+  "views": {
+    "main": {
+      "title": "Watchdoc",
+      "description": "配置要监控的文档，并查看历次检测到的变更记录",
+      "ui": {
+        "a11y": {
+          "tabs": "功能切换"
+        },
+        "tabs": {
+          "config": "配置",
+          "changelog": "变更记录"
+        },
+        "header": {
+          "urlPlaceholder": "输入文档地址，例如 https://docs.example.com/api",
+          "fetch": "抓取",
+          "pick": "选取区域",
+          "picking": "点页面选区"
+        },
+        "preview": {
+          "loading": "正在抓取…",
+          "mdRender": "渲染",
+          "mdSource": "原文",
+          "resizeMatch": "拖动调整命中内容区高度",
+          "resizeSide": "拖动调整右侧栏宽度"
+        },
+        "match": {
+          "title": "选择器命中内容",
+          "empty": "抓取页面后，这里显示选择器实际会监控到的全文",
+          "noShadow": "先抓取页面才能预览命中情况",
+          "noSelector": "尚未选择选择器，请点选一个候选区域",
+          "invalidSelector": "选择器写法无效",
+          "invalid": "（选择器写法无效）",
+          "noElements": "没有命中任何元素",
+          "noText": "（命中元素没有文本内容）",
+          "meta": "命中 {count} 处 · {chars} 字符",
+          "highlighted": "命中 {count} 处，已在预览中高亮",
+          "mdMonitored": "Markdown 源：已自动整篇监控，无需选取区域",
+          "mdRaw": "Markdown 原文即监控内容（点预览右上角「原文」可查看）"
+        },
+        "hint": {
+          "default": "输入网址并抓取，然后点「选取区域」，在页面上点选要监控的正文块。",
+          "selected": "已选中 <{tag}>，{advice}",
+          "selectedNoText": "已选中 <{tag}>，该元素没有文本内容，无法作为监控目标；请点选带文字的区域。",
+          "pickExact": "挑一个标着「精确」的候选填入右侧的选择器。",
+          "allMulti": "所有候选都会命中多个区域，选中的话这些块会被拼在一起，容易混入导航或页脚。",
+          "newDoc": "输入新文档地址并抓取，然后点选区域",
+          "mdSource": "Markdown 源已按技术文档渲染；监控的是整篇原文，点预览右上角可切到「原文」核对。"
+        },
+        "pick": {
+          "title": "选择器候选",
+          "empty": "尚未选取任何区域。",
+          "selectorHint": "抓取页面后，这里会显示选择器命中了什么",
+          "saveDoc": "保存文档",
+          "saveDocTitle": "先选取一个区域（点选候选）再保存文档",
+          "saveDocTitleMd": "整篇 Markdown 源，无需选区，点击保存文档",
+          "gradeMulti": "命中 {count} 处",
+          "gradeExact": "精确",
+          "gradeAnchored": "锚定",
+          "gradeWeak": "易失效",
+          "countOne": "命中 1",
+          "countMany": "共 {count}",
+          "more": "展开更多（{count}）"
+        },
+        "form": {
+          "new": "新建监控项",
+          "edit": "编辑：{name}",
+          "name": "名称",
+          "namePlaceholder": "显示名称",
+          "docs": "已添加文档",
+          "addDoc": "+ 新增文档",
+          "sessions": "推送会话",
+          "sessionPlaceholder": "手动填 UMO",
+          "addSession": "添加",
+          "sessionHint": "可添加多个，变更会推送到每一个；留空则只落盘",
+          "instruction": "任务指令",
+          "instructionPlaceholder": "清空则回到内置默认指令",
+          "instructionHint": "随 diff 一起送给模型，默认是「总结变化 / 影响 / 需做的调整」，可改成自己关心的角度",
+          "saveHint": "保存后立即写入插件存储并生效"
+        },
+        "list": {
+          "title": "已配置",
+          "empty": "暂无监控项",
+          "meta": "{docs} 篇文档 · 推送 {sessions} 个会话",
+          "deleteConfirm": "确认删除监控项「{name}」？删除后不可恢复。",
+          "deleted": "已删除监控项「{name}」"
+        },
+        "session": {
+          "empty": "未配置推送会话",
+          "loading": "（会话列表加载中…）",
+          "choose": "选择会话…",
+          "none": "暂无已知会话",
+          "loadFail": "会话列表加载失败：{msg}"
+        },
+        "doc": {
+          "empty": "尚未添加文档",
+          "wholeMd": "整篇（Markdown）",
+          "noSelector": "（未选区域）",
+          "wholeMdTitle": "整篇监控",
+          "removeConfirm": "确认移除文档「{url}」？",
+          "needFetch": "先抓取并（可选）选取区域，再保存文档",
+          "saved": "文档已保存"
+        },
+        "changelog": {
+          "title": "变更记录",
+          "filterAria": "按监控项筛选",
+          "filterAll": "全部监控项",
+          "more": "加载更多",
+          "empty": "暂无变更记录。Watchdoc 检测到文档变化并推送后，这里会按时间线展示。",
+          "total": "共 {n} 条",
+          "loadStatusFail": "加载失败：{msg}",
+          "unnamedTarget": "未命名监控项",
+          "unnamedDoc": "（未命名文档）",
+          "unnamed": "（未命名）",
+          "summaryLog": "日志摘要",
+          "summaryAI": "AI 总结",
+          "viewOrig": "前后原文",
+          "before": "变更前",
+          "after": "变更后",
+          "noContent": "（无内容）",
+          "expandDoc": "点击展开 / 收起",
+          "copyLink": "点击复制链接",
+          "copied": "已复制 ✓",
+          "copyFail": "复制失败，请手动复制",
+          "diffOmitMiddle": "⋯ 中间省略 {n} 行 ⋯",
+          "diffOmitStart": "⋯ 开头省略 {n} 行 ⋯"
+        },
+        "confirm": {
+          "deleteTitle": "删除监控项"
+        },
+        "status": {
+          "saved": "配置已保存",
+          "saveFail": "保存失败：{msg}",
+          "urlRequired": "请先填写网址",
+          "fetching": "抓取中…",
+          "fetched": "已加载（正文 {n} 字符）",
+          "mdLoaded": "已加载 Markdown 源（整篇监控，无需选区）",
+          "fewText": "抓到的正文很少，该页面可能需要 JS 渲染，无法可视化选取",
+          "mdSource": "检测到官方 Markdown 源。",
+          "mdSourceAction": "改用 .md 版本",
+          "needDoc": "请先抓取至少一个文档",
+          "needSelector": "每篇非 Markdown 文档都必须选择一个选择器：点选候选后点「保存文档」",
+          "nameExists": "名称「{name}」已存在，请换一个",
+          "targetsFail": "监控项加载失败：{msg}",
+          "bootTimeout": "初始化超时：插件接口没有响应，请刷新页面重试",
+          "initFail": "初始化失败：{msg}",
+          "fetchFail": "抓取失败：{msg}"
+        },
+        "common": {
+          "enabled": "启用",
+          "disabled": "停用",
+          "save": "保存",
+          "clear": "清空",
+          "discard": "放弃",
+          "cancel": "取消",
+          "delete": "删除",
+          "remove": "移除",
+          "expand": "展开",
+          "collapse": "收起",
+          "refresh": "刷新",
+          "loading": "加载中…",
+          "loadFail": "加载失败，请刷新页面重试。"
+        }
+      }
+    }
+  },
   "pages": {
     "main": {
       "title": "Watchdoc",
