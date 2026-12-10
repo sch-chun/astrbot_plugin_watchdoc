@@ -4,16 +4,18 @@
 而不是「一切正常」的主路径。
 """
 
+import asyncio
 import json
 import re
 import threading
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from astrbot.api import FunctionTool, ToolSet
 from astrbot.api import web as web_mod
 from astrbot_plugin_watchdoc import main as main_mod
 from astrbot_plugin_watchdoc.main import WatchdocPlugin
-from astrbot_plugin_watchdoc.src import constants, fetch, summary, text
+from astrbot_plugin_watchdoc.src import constants, fetch, pacing, storage, summary, text
 from bs4.element import Tag
 from starlette.datastructures import Headers
 
@@ -194,18 +196,20 @@ class FakePersonaManager:
 
 
 class FakeConversationV2:
-    def __init__(self, content):
+    def __init__(self, content, updated_at=None):
         self.content = content
+        self.updated_at = updated_at
 
 
 class FakeConversationManager:
-    """会话管理器的替身：记录写回了什么历史。"""
+    """会话管理器的替身：记录成对追加与整段回写。"""
 
     def __init__(self, current=None, histories=None):
         self.current = dict(current or {})
         self.histories = dict(histories or {})
         self.created = []
         self.updates = []
+        self.pairs = []
 
     async def get_curr_conversation_id(self, umo):
         return self.current.get(umo)
@@ -217,16 +221,45 @@ class FakeConversationManager:
         self.histories[cid] = []
         return cid
 
+    async def add_message_pair(self, cid, user_message, assistant_message):
+        self.pairs.append((cid, user_message, assistant_message))
+        self.histories.setdefault(cid, []).extend([user_message, assistant_message])
+
     async def update_conversation(self, umo, conversation_id=None, history=None, **kw):
         cid = conversation_id or self.current.get(umo)
         self.updates.append((umo, cid, history))
         self.histories[cid] = history
 
 
+class FakeSeqEvent:
+    """会话事件的最小替身：seq 用于判断先后，created_at 用于静默窗口。"""
+
+    def __init__(self, seq, created_at=None):
+        self.seq = seq
+        self.created_at = created_at
+
+
+class FakeEventStore:
+    """按事件类型返回最近事件的替身。"""
+
+    def __init__(self, events_by_type=None):
+        self.events_by_type = dict(events_by_type or {})
+
+    async def events(self, cid, *, event_type=None, descending=False, limit=100, **kw):
+        items = list(self.events_by_type.get(event_type, []))
+        if descending:
+            items.reverse()
+        return items[:limit]
+
+
 class FakeDB:
-    def __init__(self, conversations, histories=None):
+    def __init__(
+        self, conversations, histories=None, conversation_store=None, updated_at=None
+    ):
         self._conversations = conversations
         self._histories = histories or {}
+        self.conversation_store = conversation_store
+        self._updated_at = updated_at
         self.calls = []
 
     async def get_all_conversations(self, page=1, page_size=20):
@@ -240,7 +273,9 @@ class FakeDB:
 
     async def get_conversation_by_id(self, cid=None):
         content = self._histories.get(cid)
-        return FakeConversationV2(content) if content is not None else None
+        if content is None and self._updated_at is None:
+            return None
+        return FakeConversationV2(content or [], self._updated_at)
 
 
 class FakeKV:
@@ -283,6 +318,8 @@ class FakeContext:
         conversations=None,
         persona_manager=None,
         conversation_manager=None,
+        conversation_store=None,
+        conv_updated_at=None,
     ):
         self.cron_manager = FakeCronManager()
         self.provider = provider if provider is not None else FakeProvider()
@@ -291,6 +328,8 @@ class FakeContext:
         self.db = FakeDB(
             conversations if conversations is not None else [],
             getattr(conversation_manager, "histories", None),
+            conversation_store=conversation_store,
+            updated_at=conv_updated_at,
         )
         self.persona_manager = persona_manager
         self.conversation_manager = conversation_manager
@@ -336,10 +375,19 @@ def make_plugin(
     conversations=None,
     persona_manager=None,
     conversation_manager=None,
+    conversation_store=None,
+    conv_updated_at=None,
 ):
     """构造一个数据目录指向 tmp_path 的插件实例。"""
     monkeypatch.setattr(main_mod, "get_astrbot_plugin_data_path", lambda: str(tmp_path))
-    ctx = FakeContext(provider, conversations, persona_manager, conversation_manager)
+    ctx = FakeContext(
+        provider,
+        conversations,
+        persona_manager,
+        conversation_manager,
+        conversation_store=conversation_store,
+        conv_updated_at=conv_updated_at,
+    )
     plugin = WatchdocPlugin(ctx, config)
     # 用例里的 config["targets"] 视为已经存进 KV 的监控项
     ctx.kv = FakeKV({"targets": config["targets"]} if "targets" in config else {})
@@ -569,12 +617,12 @@ async def test_notify_appends_pushed_text_to_history(monkeypatch, tmp_path):
     patch_fetch(monkeypatch, plugin, HTML.replace("非流式", "流式"))
     await plugin._check_all()
 
-    umo, cid, history = manager.updates[0]
-    assert (umo, cid) == ("a:GroupMessage:1", "cid-1")
-    assert [item["role"] for item in history] == ["user", "assistant"]
-    assert "Watchdoc" in history[0]["content"]
-    assert "示例文档" in history[0]["content"]
-    assert "模拟总结" in history[1]["content"]
+    cid, user_msg, assistant_msg = manager.pairs[0]
+    assert cid == "cid-1"
+    assert (user_msg["role"], assistant_msg["role"]) == ("user", "assistant")
+    assert "Watchdoc" in user_msg["content"]
+    assert "示例文档" in user_msg["content"]
+    assert "模拟总结" in assistant_msg["content"]
 
 
 async def test_notify_creates_conversation_when_missing(monkeypatch, tmp_path):
@@ -593,7 +641,7 @@ async def test_notify_creates_conversation_when_missing(monkeypatch, tmp_path):
     await plugin._check_all()
 
     assert manager.created == ["a:GroupMessage:1"]
-    assert manager.updates[0][1] == "cid-1"
+    assert manager.pairs[0][0] == "cid-1"
 
 
 async def test_history_failure_does_not_break_push(monkeypatch, tmp_path):
@@ -603,7 +651,7 @@ async def test_history_failure_does_not_break_push(monkeypatch, tmp_path):
     async def boom(*args, **kwargs):
         raise RuntimeError("数据库只读")
 
-    manager.update_conversation = boom
+    manager.add_message_pair = boom
     plugin, ctx = make_plugin(
         monkeypatch,
         tmp_path,
@@ -617,6 +665,261 @@ async def test_history_failure_does_not_break_push(monkeypatch, tmp_path):
     await plugin._check_all()  # 不抛异常
 
     assert len(ctx.sent) == 1
+
+
+async def _stop_push_workers(plugin):
+    """结束用例里还没跑完的延迟推送 worker，避免留下悬挂任务。"""
+    tasks = list(plugin._push_workers.values())
+    plugin._push_workers.clear()
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_turn_active_detects_open_turn(monkeypatch, tmp_path):
+    """最近一条 turn.started 比 turn.finished 新时，说明 Agent Loop 还在跑。"""
+    umo = "a:GroupMessage:1"
+    store = FakeEventStore(
+        {"turn.started": [FakeSeqEvent(2)], "turn.finished": [FakeSeqEvent(1)]}
+    )
+    manager = FakeConversationManager(current={umo: "cid-1"})
+    _plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conversation_store=store,
+    )
+
+    assert await pacing.turn_active(ctx, umo) is True
+    store.events_by_type["turn.finished"] = [FakeSeqEvent(3)]
+    assert await pacing.turn_active(ctx, umo) is False
+
+
+async def test_ready_requires_idle_window(monkeypatch, tmp_path):
+    """会话刚结束对话时不能立刻推送，静默满 5 分钟才放行。"""
+    umo = "a:GroupMessage:1"
+    manager = FakeConversationManager(current={umo: "cid-1"})
+    _plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conv_updated_at=datetime.now(UTC) - timedelta(minutes=4),
+    )
+
+    assert await pacing.ready(ctx, umo) is False
+    ctx.db._updated_at = datetime.now(UTC) - timedelta(minutes=6)
+    assert await pacing.ready(ctx, umo) is True
+
+
+async def test_never_talked_session_is_idle(monkeypatch, tmp_path):
+    """插件自己建的会话没有 turn 记录，不能因为 updated_at 新鲜就自我节流。"""
+    umo = "a:GroupMessage:1"
+    manager = FakeConversationManager(current={umo: "cid-1"}, histories={"cid-1": []})
+    _plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conversation_store=FakeEventStore({}),
+        conv_updated_at=datetime.now(UTC),
+    )
+
+    assert await pacing.ready(ctx, umo) is True
+
+
+async def test_push_deferred_while_turn_active(monkeypatch, tmp_path):
+    """Agent Loop 未结束时推送先排队，等 turn 结束且静默达标后再发。"""
+    umo = "a:GroupMessage:1"
+    monkeypatch.setattr(pacing, "POLL_SECONDS", 0.01)
+    store = FakeEventStore(
+        {"turn.started": [FakeSeqEvent(2)], "turn.finished": [FakeSeqEvent(1)]}
+    )
+    manager = FakeConversationManager(current={umo: "cid-1"}, histories={"cid-1": []})
+    plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conversation_store=store,
+    )
+    target = {**TARGET, "sessions": [umo]}
+    change = {"docs": [{"url": "https://example.com/doc"}]}
+
+    try:
+        await plugin._notify(target, change, [("模拟总结", [umo])])
+        assert ctx.sent == []
+        assert plugin._pending_pushes[umo]
+        task = plugin._push_workers[umo]
+
+        # turn 结束，且静默已满 5 分钟：worker 应把队列发出去
+        store.events_by_type["turn.finished"] = [
+            FakeSeqEvent(3, created_at=datetime.now(UTC) - timedelta(minutes=6))
+        ]
+        await asyncio.wait_for(task, timeout=2)
+    finally:
+        await _stop_push_workers(plugin)
+
+    assert len(ctx.sent) == 1
+    assert manager.pairs
+
+
+async def test_push_waits_for_idle_window(monkeypatch, tmp_path):
+    """没有进行中的 turn，但刚聊完还没满 5 分钟，也要排队等。"""
+    umo = "a:GroupMessage:1"
+    monkeypatch.setattr(pacing, "POLL_SECONDS", 0.01)
+    store = FakeEventStore(
+        {
+            "turn.started": [FakeSeqEvent(1)],
+            "turn.finished": [
+                FakeSeqEvent(2, created_at=datetime.now(UTC) - timedelta(minutes=1))
+            ],
+        }
+    )
+    manager = FakeConversationManager(current={umo: "cid-1"}, histories={"cid-1": []})
+    plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conversation_store=store,
+    )
+    target = {**TARGET, "sessions": [umo]}
+    change = {"docs": [{"url": "https://example.com/doc"}]}
+
+    try:
+        await plugin._notify(target, change, [("模拟总结", [umo])])
+        assert ctx.sent == []
+        task = plugin._push_workers[umo]
+
+        store.events_by_type["turn.finished"] = [
+            FakeSeqEvent(2, created_at=datetime.now(UTC) - timedelta(minutes=6))
+        ]
+        await asyncio.wait_for(task, timeout=2)
+    finally:
+        await _stop_push_workers(plugin)
+
+    assert len(ctx.sent) == 1
+    assert manager.pairs
+
+
+async def test_push_max_defer_sends_without_history(monkeypatch, tmp_path):
+    """等满 30 分钟仍凑不满静默窗口：锁一释放就发，但不写会话历史。"""
+    umo = "a:GroupMessage:1"
+    monkeypatch.setattr(pacing, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(pacing, "MAX_DEFER_SECONDS", 0)
+    store = FakeEventStore(
+        {"turn.started": [FakeSeqEvent(2)], "turn.finished": [FakeSeqEvent(1)]}
+    )
+    manager = FakeConversationManager(current={umo: "cid-1"}, histories={"cid-1": []})
+    plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conversation_store=store,
+    )
+    target = {**TARGET, "sessions": [umo]}
+    change = {"docs": [{"url": "https://example.com/doc"}]}
+
+    try:
+        await plugin._notify(target, change, [("模拟总结", [umo])])
+        task = plugin._push_workers[umo]
+
+        # 锁释放，但刚结束不到 5 分钟；30 分钟退让策略应允许发送
+        store.events_by_type["turn.finished"] = [
+            FakeSeqEvent(3, created_at=datetime.now(UTC))
+        ]
+        await asyncio.wait_for(task, timeout=2)
+    finally:
+        await _stop_push_workers(plugin)
+
+    assert len(ctx.sent) == 1
+    assert manager.pairs == []
+
+
+async def test_push_force_send_after_hard_cap(monkeypatch, tmp_path):
+    """忙到硬上限（疑似崩溃残留的 turn）时只发消息，不再无限等待。"""
+    umo = "a:GroupMessage:1"
+    monkeypatch.setattr(pacing, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(pacing, "FORCE_SEND_SECONDS", 0)
+    store = FakeEventStore(
+        {"turn.started": [FakeSeqEvent(2)], "turn.finished": [FakeSeqEvent(1)]}
+    )
+    manager = FakeConversationManager(current={umo: "cid-1"}, histories={"cid-1": []})
+    plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conversation_store=store,
+    )
+    target = {**TARGET, "sessions": [umo]}
+    change = {"docs": [{"url": "https://example.com/doc"}]}
+
+    try:
+        await plugin._notify(target, change, [("模拟总结", [umo])])
+        task = plugin._push_workers[umo]
+        await asyncio.wait_for(task, timeout=2)
+    finally:
+        await _stop_push_workers(plugin)
+
+    assert len(ctx.sent) == 1
+    assert manager.pairs == []
+
+
+async def test_skip_history_if_turn_starts_during_send(monkeypatch, tmp_path):
+    """发送耗时期间用户新开对话：消息照发，但不再写历史。"""
+    umo = "a:GroupMessage:1"
+    store = FakeEventStore({})
+    manager = FakeConversationManager(current={umo: "cid-1"}, histories={"cid-1": []})
+    plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conversation_store=store,
+    )
+
+    async def send_and_start_turn(session, chain):
+        ctx.sent.append((session, chain))
+        store.events_by_type = {
+            "turn.started": [FakeSeqEvent(1)],
+            "turn.finished": [],
+        }
+        return True
+
+    ctx.send_message = send_and_start_turn
+    await plugin._queue_push(umo, "示例文档", "- https://example.com/doc", "正文")
+
+    assert len(ctx.sent) == 1
+    assert manager.pairs == []
+
+
+async def test_append_history_falls_back_without_pair_api(monkeypatch, tmp_path):
+    """旧版 AstrBot 没有 add_message_pair 时仍按整段回写，保持兼容。"""
+    umo = "a:GroupMessage:1"
+    manager = FakeConversationManager(
+        current={umo: "cid-1"}, histories={"cid-1": [{"role": "user", "content": "hi"}]}
+    )
+    manager.add_message_pair = None
+    _plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+    )
+
+    await storage.append_to_history(
+        ctx, umo, "示例文档", "https://example.com/doc", "正文"
+    )
+
+    assert len(manager.updates) == 1
+    history = manager.updates[0][2]
+    assert [item["role"] for item in history[-2:]] == ["user", "assistant"]
+    assert "Watchdoc" in history[-2]["content"]
 
 
 async def test_target_without_sessions_archives_only(monkeypatch, tmp_path):

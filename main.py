@@ -19,6 +19,7 @@ import base64
 import hashlib
 import html
 import mimetypes
+import time
 from pathlib import Path
 
 from astrbot.api import AstrBotConfig, logger
@@ -28,7 +29,7 @@ from astrbot.api.web import error_response, json_response, request
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 from fastapi.responses import Response
 
-from .src import fetch, persona, storage, summary
+from .src import fetch, pacing, persona, storage, summary
 from .src.constants import (
     CRON_JOB_NAME,
     CRON_NAME_PREFIX,
@@ -197,6 +198,9 @@ class WatchdocPlugin(Star):
         self.history_dir.mkdir(parents=True, exist_ok=True)
         # agent 模式下工具靠会话 UMO 取本次变更数据，按 UMO 存以避免多监控项串味
         self._runs: dict[str, dict] = {}
+        # 推送节流：会话忙/未满静默窗口时先排队，由每个会话自己的 worker 等待
+        self._pending_pushes: dict[str, list[dict]] = {}
+        self._push_workers: dict[str, asyncio.Task] = {}
 
         self.context.register_web_api(
             f"/{PLUGIN_NAME}/targets", self._api_get_targets, ["GET"], "获取监控项"
@@ -539,8 +543,8 @@ class WatchdocPlugin(Star):
         )
         await self._notify(target, change, deliveries)
         logger.info(
-            f"[watchdoc] {tid} 检测到 {len(changed)} 篇文档变更并已推送"
-            f"（{len(deliveries)} 份总结）"
+            f"[watchdoc] {tid} 检测到 {len(changed)} 篇文档变更并已提交推送"
+            f"（{len(deliveries)} 份总结；会话忙时会延后）"
         )
 
     async def _fetch(self, url: str) -> str:
@@ -1116,30 +1120,145 @@ class WatchdocPlugin(Star):
                 continue
             pushed = True
             text = f"[文档变更] {title}\n{doc_lines}\n\n{summary_text}"
-            # 惰性导入消息组件：失败只影响推送，不阻断插件加载
-            from astrbot.api.message_components import Plain
-
             for umo in umos:
-                try:
-                    await self.context.send_message(umo, MessageChain([Plain(text)]))
-                except Exception as exc:  # noqa: BLE001
-                    # 单个会话推送失败不能影响其余会话；没发出去就不写历史
-                    logger.error(f"[watchdoc] 推送到 {umo} 失败: {exc}")
-                    continue
-                try:
-                    await self._append_history(umo, str(title), doc_lines, text)
-                except Exception as exc:  # noqa: BLE001
-                    logger.error(f"[watchdoc] 追加 {umo} 会话历史失败: {exc}")
-                # 总结推送成功后，按 meme_manager 配置追加一张表情包（独立消息）。
-                # 单会话表情发送失败不影响其余会话与历史落盘。
-                if self.config.get("send_meme"):
-                    try:
-                        await self._meme_bridge.send_meme(summary_text=text, umo=umo)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.error(f"[watchdoc] 发送表情包失败: {exc}")
+                await self._queue_push(umo, str(title), doc_lines, text)
 
         if not pushed:
             logger.warning(f"[watchdoc] 未配置推送会话，结果仅落盘：{title}")
+
+    async def _queue_push(
+        self, umo: str, title: str, doc_lines: str, text: str
+    ) -> None:
+        """会话空闲就立即推送，否则排队等它空闲。
+
+        正在跑的 Agent turn 会在开始时绑定会话 leaf，外部此时追加任何上下文
+        都会让 Loop 提交时撞乐观锁；同时为避免打断用户对话，还要求会话静默
+        满 `pacing.IDLE_SECONDS`。
+
+        Args:
+            umo: 会话标识。
+            title: 监控项名称。
+            doc_lines: 推送开头的变化文档列表。
+            text: 完整推送正文。
+        """
+        if await pacing.ready(self.context, umo):
+            await self._deliver_push(umo, title, doc_lines, text)
+            return
+        self._pending_pushes.setdefault(umo, []).append(
+            {"title": title, "doc_lines": doc_lines, "text": text}
+        )
+        logger.info(f"[watchdoc] {umo} 正在对话或未满空闲窗口，推送已排队")
+        self._ensure_push_worker(umo)
+
+    def _ensure_push_worker(self, umo: str) -> None:
+        """确保每个会话只有一个等待中的推送 worker。"""
+        task = self._push_workers.get(umo)
+        if task is not None and not task.done():
+            return
+        self._push_workers[umo] = asyncio.create_task(self._push_worker(umo))
+
+    async def _push_worker(self, umo: str) -> None:
+        """等会话空闲后，把该会话排队的推送依次发出去。
+
+        等待分三段，越往后越宽松，但任何一段都不会在 turn 进行中写历史：
+
+        1. 正常等待：turn 结束且静默满 `pacing.IDLE_SECONDS` 才发；
+        2. 超过 `pacing.MAX_DEFER_SECONDS`：不再强等静默窗口，只要 turn
+           已结束就发，但跳过会话历史写入（用户一直在聊，别打断）；
+        3. 超过 `pacing.FORCE_SEND_SECONDS` 还判断为忙（可能是崩溃残留的
+           `turn.started`）：只发消息、不写历史，避免推送永久卡死。
+        """
+        started = time.monotonic()
+        try:
+            while self._pending_pushes.get(umo):
+                elapsed = time.monotonic() - started
+                if not await pacing.turn_active(self.context, umo):
+                    idle = await pacing.idle_seconds(self.context, umo)
+                    if idle is None or idle >= pacing.IDLE_SECONDS:
+                        await self._drain_pushes(umo, skip_history=False)
+                        # drain 期间可能又排进新推送；交给下一轮循环继续处理
+                        continue
+                    if elapsed >= pacing.MAX_DEFER_SECONDS:
+                        logger.info(
+                            f"[watchdoc] {umo} 排队超过 "
+                            f"{pacing.MAX_DEFER_SECONDS // 60} 分钟仍未满静默窗口，"
+                            "锁已释放，改为立即推送并跳过会话历史写入"
+                        )
+                        await self._drain_pushes(umo, skip_history=True)
+                        continue
+                if elapsed >= pacing.FORCE_SEND_SECONDS:
+                    logger.warning(
+                        f"[watchdoc] {umo} 忙超过 "
+                        f"{pacing.FORCE_SEND_SECONDS // 60} 分钟，"
+                        "无法确认空闲，改为立即推送并跳过会话历史写入"
+                    )
+                    await self._drain_pushes(umo, skip_history=True)
+                    continue
+                await asyncio.sleep(pacing.POLL_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"[watchdoc] {umo} 的延迟推送失败: {exc}")
+        finally:
+            # 只有自己还是登记在册的 worker 时才注销，避免误删后来者
+            if self._push_workers.get(umo) is asyncio.current_task():
+                self._push_workers.pop(umo, None)
+
+    async def _drain_pushes(self, umo: str, *, skip_history: bool) -> None:
+        """把某会话队列里的推送按原顺序发完。"""
+        items = self._pending_pushes.pop(umo, [])
+        for item in items:
+            await self._deliver_push(
+                umo,
+                item["title"],
+                item["doc_lines"],
+                item["text"],
+                skip_history=skip_history,
+            )
+
+    async def _deliver_push(
+        self,
+        umo: str,
+        title: str,
+        doc_lines: str,
+        text: str,
+        *,
+        skip_history: bool = False,
+    ) -> None:
+        """真正发送一条推送，并按需写会话历史、补表情包。
+
+        Args:
+            umo: 会话标识。
+            title: 监控项名称。
+            doc_lines: 推送开头的变化文档列表。
+            text: 完整推送正文。
+            skip_history: 跳过会话历史写入（发送本身仍然进行）。
+        """
+        # 惰性导入消息组件：失败只影响推送，不阻断插件加载
+        from astrbot.api.message_components import Plain
+
+        try:
+            await self.context.send_message(umo, MessageChain([Plain(text)]))
+        except Exception as exc:  # noqa: BLE001
+            # 单个会话推送失败不能影响其余会话；没发出去就不写历史
+            logger.error(f"[watchdoc] 推送到 {umo} 失败: {exc}")
+            return
+        if not skip_history:
+            # 发送可能花掉几秒，这期间用户可能又开了新对话；写历史前再确认一次
+            if await pacing.ready(self.context, umo):
+                try:
+                    await self._append_history(umo, title, doc_lines, text)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error(f"[watchdoc] 追加 {umo} 会话历史失败: {exc}")
+            else:
+                logger.info(f"[watchdoc] {umo} 发送后进入对话，跳过本次历史写入")
+        # 总结推送成功后，按 meme_manager 配置追加一张表情包（独立消息）。
+        # 单会话表情发送失败不影响其余会话与历史落盘。
+        if self.config.get("send_meme"):
+            try:
+                await self._meme_bridge.send_meme(summary_text=text, umo=umo)
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"[watchdoc] 发送表情包失败: {exc}")
 
     async def _read_session_history(self, umo: str, rounds: int) -> str:
         """读取会话最近的对话历史，供总结时参考。
@@ -1325,7 +1444,19 @@ class WatchdocPlugin(Star):
         yield event.plain_result("检查完成。无变化时不会推送任何消息。")
 
     async def terminate(self) -> None:
-        """插件卸载或重载时清理定时任务。"""
+        """插件卸载或重载时清理定时任务与延迟推送。"""
+        tasks = list(self._push_workers.values())
+        self._push_workers.clear()
+        pending = sum(len(items) for items in self._pending_pushes.values())
+        if pending:
+            # 延迟推送只在内存里排队；重载时丢弃，变更记录里仍有存档可查
+            logger.info(f"[watchdoc] 插件卸载，丢弃 {pending} 条未发出的延迟推送")
+        self._pending_pushes.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
         manager = self.context.cron_manager
         if manager is None:
             return

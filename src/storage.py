@@ -27,6 +27,11 @@ async def append_to_history(
     以助手消息开头，部分模型不接受这种开头。user 侧是合成的系统性说明，
     与上游 `persist_agent_history` 的做法一致。
 
+    优先走 `add_message_pair` 的事件追加（append-only）：AstrBot 4.30 的
+    会话是事件表，整段 history 回写会生成 `context.rebased`，把并发写入的
+    消息（比如正在跑的 Agent Loop）一起覆盖掉。调用方需保证会话已空闲，
+    这里只负责写，不负责等待。
+
     Args:
         context: 插件上下文。
         umo: 会话标识。
@@ -41,11 +46,20 @@ async def append_to_history(
     cid = await manager.get_curr_conversation_id(umo) or await manager.new_conversation(
         umo
     )
+    user_text = f"（Watchdoc）请总结 {title} 的本次变更。\n{url}"
+    add_pair = getattr(manager, "add_message_pair", None)
+    if add_pair is not None:
+        await add_pair(
+            cid,
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": text},
+        )
+        return
+    # 旧版 AstrBot 没有事件追加 API：退回整段回写。
+    # 这些版本没有会话乐观锁，整段写不会打断正在执行的 Agent Loop。
     conv = await context.get_db().get_conversation_by_id(cid=cid)
     history = list((conv.content if conv else None) or [])
-    history.append(
-        {"role": "user", "content": f"（Watchdoc）请总结 {title} 的本次变更。\n{url}"}
-    )
+    history.append({"role": "user", "content": user_text})
     history.append({"role": "assistant", "content": text})
     await manager.update_conversation(umo, cid, history=history)
 
