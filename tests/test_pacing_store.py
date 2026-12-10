@@ -63,19 +63,19 @@ async def test_turn_events_drive_busy_and_idle(tmp_path):
     db, cid, ctx = await _make_context(tmp_path)
     try:
         assert await pacing.turn_active(ctx, UMO) is False
-        assert await pacing.ready(ctx, UMO) is True
+        assert await pacing.ready(ctx, UMO, pacing.DEFAULT_SETTINGS) is True
 
         writer = ConversationEventWriter(
             db.conversation_store, await db.conversation_store.read(cid)
         )
         await writer.start_turn({"umo": UMO})
         assert await pacing.turn_active(ctx, UMO) is True
-        assert await pacing.ready(ctx, UMO) is False
+        assert await pacing.ready(ctx, UMO, pacing.DEFAULT_SETTINGS) is False
 
         await writer.finish_turn("completed")
         assert await pacing.turn_active(ctx, UMO) is False
         # 刚结束，5 分钟静默窗口未满
-        assert await pacing.ready(ctx, UMO) is False
+        assert await pacing.ready(ctx, UMO, pacing.DEFAULT_SETTINGS) is False
     finally:
         await db.engine.dispose()
 

@@ -62,6 +62,9 @@ class SessionState:
     idle_seconds: float | None
 
 
+DEFAULT_SETTINGS = Settings()
+
+
 def _minutes(config, key: str, default_seconds: float) -> float:
     """读一个「分钟」配置并换算成秒；非法值回落到默认值。"""
     raw = None
@@ -216,21 +219,18 @@ async def idle_seconds(context: Context, umo: str) -> float | None:
     return (await inspect(context, umo)).idle_seconds
 
 
-async def ready(
-    context: Context, umo: str, idle_seconds_required: float | None = None
-) -> bool:
-    """现在是否可以安全地向该会话推送。
+async def ready(context: Context, umo: str, settings: Settings) -> bool:
+    """现在是否可以安全地立即向该会话推送。
+
+    只是 `decide(..., elapsed=0)` 的薄封装：没有进行中的 turn 且静默窗口
+    已满才返回 True。阈值必须由调用方显式传入，避免退回硬编码默认值。
 
     Args:
         context: 插件上下文。
         umo: 会话标识。
-        idle_seconds_required: 要求的静默秒数，默认用模块常量。
+        settings: 推送节流阈值。
 
     Returns:
-        没有进行中的 turn 且静默时间达标时为 True。
+        可以立即正常推送时为 True。
     """
-    state = await inspect(context, umo)
-    if state.busy:
-        return False
-    required = IDLE_SECONDS if idle_seconds_required is None else idle_seconds_required
-    return state.idle_seconds is None or state.idle_seconds >= required
+    return decide(await inspect(context, umo), 0.0, settings) == SEND

@@ -1145,7 +1145,8 @@ class WatchdocPlugin(Star):
             doc_lines: 推送开头的变化文档列表。
             text: 完整推送正文。
         """
-        if await pacing.ready(self.context, umo, self._pacing_settings().idle_seconds):
+        settings = self._pacing_settings()
+        if await pacing.ready(self.context, umo, settings):
             await self._deliver_push(umo, title, doc_lines, text)
             return
         self._pending_pushes.setdefault(umo, []).append(
@@ -1257,9 +1258,7 @@ class WatchdocPlugin(Star):
             return
         if not skip_history:
             # 发送可能花掉几秒，这期间用户可能又开了新对话；写历史前再确认一次
-            if await pacing.ready(
-                self.context, umo, self._pacing_settings().idle_seconds
-            ):
+            if await pacing.ready(self.context, umo, self._pacing_settings()):
                 try:
                     await self._append_history(umo, title, doc_lines, text)
                 except Exception as exc:  # noqa: BLE001

@@ -727,11 +727,11 @@ async def test_ready_requires_idle_window(monkeypatch, tmp_path):
         conversation_store=store,
     )
 
-    assert await pacing.ready(ctx, umo) is False
+    assert await pacing.ready(ctx, umo, pacing.DEFAULT_SETTINGS) is False
     store.events_by_type["turn.finished"] = [
         FakeSeqEvent(2, created_at=datetime.now(UTC) - timedelta(minutes=6))
     ]
-    assert await pacing.ready(ctx, umo) is True
+    assert await pacing.ready(ctx, umo, pacing.DEFAULT_SETTINGS) is True
 
 
 async def test_legacy_without_event_store_skips_idle_window(monkeypatch, tmp_path):
@@ -746,7 +746,7 @@ async def test_legacy_without_event_store_skips_idle_window(monkeypatch, tmp_pat
         conv_updated_at=datetime.now(UTC),
     )
 
-    assert await pacing.ready(ctx, umo) is True
+    assert await pacing.ready(ctx, umo, pacing.DEFAULT_SETTINGS) is True
 
 
 async def test_never_talked_session_is_idle(monkeypatch, tmp_path):
@@ -762,7 +762,7 @@ async def test_never_talked_session_is_idle(monkeypatch, tmp_path):
         conv_updated_at=datetime.now(UTC),
     )
 
-    assert await pacing.ready(ctx, umo) is True
+    assert await pacing.ready(ctx, umo, pacing.DEFAULT_SETTINGS) is True
 
 
 def test_pacing_settings_defaults_and_clamp():
