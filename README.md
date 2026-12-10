@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.1.0-green)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.1.1-green)](CHANGELOG.md)
 
 ---
 
@@ -40,7 +40,7 @@
   └─ 有变化 → 生成 unified diff
         ├─ 按推送会话的人格分组（人格相同共用一份总结）
         ├─ 调 LLM 总结（单次调用，或开启 Agent 循环让模型自己查原文）
-        ├─ 推送到配置的会话，并追加进会话历史
+        ├─ 等会话空闲后推送到配置的会话，并追加进会话历史
         ├─（可选）按 meme_manager 配置追加一张表情包
         └─ 存档到插件数据目录
 ```
@@ -91,6 +91,8 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 选择器命中内容时，预览下方会弹出「选择器命中内容」底栏，显示该选择器实际会监控到的全文；拖拽其顶栏可调整高度。保存 / 抓取的结果显示在右上角状态栏：失败为红、校验警告为琥珀、成功为绿，中性提示保持灰。
 
 推送会话从 AstrBot 已知的会话里选，也可以手动填 UMO（形如 `aiocqhttp:GroupMessage:123456`）。可以填多个；留空则检测到变更只落盘、不推送。
+
+推送前会先看该会话是否在对话中：有正在执行的 Agent 请求就排队等它结束，且会话需静默满 5 分钟才发，避免打断对话，也避免撞上 AstrBot 会话记录的乐观锁。排队超过 30 分钟仍凑不满静默窗口时，只要当前没有进行中的 turn 就立即发送，但不写会话历史；超过 60 分钟仍判断为忙（可能是崩溃残留的 turn）则只发消息，避免推送被永久卡住。延迟队列在插件重载时丢弃，变更本身仍保留在变更记录里。
 
 ### 2. 定时任务
 
@@ -166,4 +168,4 @@ ruff format . && ruff check .
 
 测试位于 `tests/`，抓取与预览环节用本地 HTML 桩替换，重点覆盖异常与边界路径。
 
-实现细节：`main.py` 只放插件类与 handler（AstrBot 按入口模块路径索引插件），业务逻辑在 `src/` 下，按抓取 / 人格 / 总结 / 存储 / 文本切分。
+实现细节：`main.py` 只放插件类与 handler（AstrBot 按入口模块路径索引插件），业务逻辑在 `src/` 下，按抓取 / 人格 / 总结 / 存储 / 推送节流 / 文本切分。

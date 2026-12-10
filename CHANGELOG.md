@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [1.1.1] - 2026-12-10
+
+### Fixed
+
+- **推送会打断进行中的 Agent Loop**：AstrBot 4.30 的会话是事件表 + 乐观锁，Agent 请求开始时绑定当时的 `leaf_event_id`，之后每次提交上下文都校验它。Watchdoc 推送后会用 `update_conversation` 整段回写会话历史，这会生成 `context.rebased` 并推进 leaf，正在跑的 Loop 下一次提交即抛 `ConversationConflictError: Conversation changed; reload before committing`（用户侧表现为 `Error occurred while processing agent request: ...`），整轮对话失败；如果推送恰好在 Loop 读取 revision 与提交之间落库，还会把 Loop 刚写入的消息一并覆盖掉。
+- **推送前判忙 + 5 分钟静默窗口**：新增 `src/pacing.py`，按会话事件表判断是否有未结束的 turn（最近 `turn.started` 比 `turn.finished` 新），并要求会话静默满 5 分钟才推送；不满足时按会话排队，由独立 worker 轮询等待，不阻塞定时检查。发送后、写历史前再确认一次，避免发送耗时期间用户新开对话。
+- **等待退让策略**：排队超过 30 分钟仍凑不满静默窗口时，只要 turn 已结束就立即发送、跳过会话历史写入（用户一直在聊，不强行打断）；超过 60 分钟仍判断为忙（可能是崩溃残留的 `turn.started`）则只发消息、不写历史，避免推送被永久卡住。
+- **会话历史改为 append-only**：写推送历史从整段回写改为 `conversation_manager.add_message_pair` 的事件追加，不再生成 rebase、不再覆盖并发写入的消息；旧版 AstrBot 没有该 API 时回退原逻辑。
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

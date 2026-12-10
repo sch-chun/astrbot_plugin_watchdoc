@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../../LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.1.0-green)](../../CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.1.1-green)](../../CHANGELOG.md)
 
 ---
 
@@ -40,7 +40,7 @@ Scheduled tick
   └─ Changed → generate a unified diff
         ├─ Group by push-session persona (same persona shares one summary)
         ├─ Call the LLM for a summary (single call, or an Agent loop that can read the originals)
-        ├─ Push to configured sessions, appending to session history
+        ├─ Push to configured sessions once they are idle, appending to session history
         ├─ (Optional) Append a meme per meme_manager settings
         └─ Archive under the plugin data directory
 ```
@@ -91,6 +91,8 @@ A target is a group of documents: all documents in the group share the same push
 When a selector matches content, a "Selector matches" bottom panel appears under the preview showing the full text that selector would actually watch; drag its header to resize. Save / fetch results appear in the top-right status bar: red for failure, amber for validation warnings, green for success, and neutral hints stay gray.
 
 Push sessions are chosen from sessions known to AstrBot, or you can enter a UMO manually (e.g. `aiocqhttp:GroupMessage:123456`). Multiple values are allowed; if left empty, detected changes are only archived, not pushed.
+
+Before pushing, Watchdoc checks whether the session has an Agent turn in progress: if so, the push waits in a per-session queue and is sent only after the session has been quiet for 5 minutes. This avoids interrupting a conversation and avoids the conversation-store optimistic lock. If the queue waits more than 30 minutes and the 5-minute quiet window still is not met, the message is sent as soon as no turn is running, without writing session history; after 60 minutes of continuous activity (possibly a stale `turn.started` left by a crash), it sends the message anyway so the queue cannot get stuck forever. The delayed queue is dropped when the plugin reloads; the change itself stays in the archive.
 
 ### 2. Scheduled job
 
@@ -166,4 +168,4 @@ ruff format . && ruff check .
 
 Tests live in `tests/`; fetching and preview are stubbed with local HTML, focusing on error and boundary paths.
 
-Implementation notes: `main.py` holds only the plugin class and handlers (AstrBot indexes plugins by entry-module path); business logic lives under `src/`, split by fetch / persona / summary / storage / text.
+Implementation notes: `main.py` holds only the plugin class and handlers (AstrBot indexes plugins by entry-module path); business logic lives under `src/`, split by fetch / persona / summary / storage / push pacing / text.
