@@ -252,6 +252,16 @@ class FakeEventStore:
         return items[:limit]
 
 
+class FakeClock:
+    """可手动推进的单调时钟，用于跨过 30 / 60 分钟阈值。"""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+
 class FakeDB:
     def __init__(
         self, conversations, histories=None, conversation_store=None, updated_at=None
@@ -700,17 +710,42 @@ async def test_turn_active_detects_open_turn(monkeypatch, tmp_path):
 async def test_ready_requires_idle_window(monkeypatch, tmp_path):
     """会话刚结束对话时不能立刻推送，静默满 5 分钟才放行。"""
     umo = "a:GroupMessage:1"
+    store = FakeEventStore(
+        {
+            "turn.started": [FakeSeqEvent(1)],
+            "turn.finished": [
+                FakeSeqEvent(2, created_at=datetime.now(UTC) - timedelta(minutes=4))
+            ],
+        }
+    )
     manager = FakeConversationManager(current={umo: "cid-1"})
     _plugin, ctx = make_plugin(
         monkeypatch,
         tmp_path,
         {"targets": []},
         conversation_manager=manager,
-        conv_updated_at=datetime.now(UTC) - timedelta(minutes=4),
+        conversation_store=store,
     )
 
     assert await pacing.ready(ctx, umo) is False
-    ctx.db._updated_at = datetime.now(UTC) - timedelta(minutes=6)
+    store.events_by_type["turn.finished"] = [
+        FakeSeqEvent(2, created_at=datetime.now(UTC) - timedelta(minutes=6))
+    ]
+    assert await pacing.ready(ctx, umo) is True
+
+
+async def test_legacy_without_event_store_skips_idle_window(monkeypatch, tmp_path):
+    """旧版没有事件表：判断不了忙，也无法避免自我节流，直接放行。"""
+    umo = "a:GroupMessage:1"
+    manager = FakeConversationManager(current={umo: "cid-1"})
+    _plugin, ctx = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"targets": []},
+        conversation_manager=manager,
+        conv_updated_at=datetime.now(UTC),
+    )
+
     assert await pacing.ready(ctx, umo) is True
 
 
@@ -728,6 +763,55 @@ async def test_never_talked_session_is_idle(monkeypatch, tmp_path):
     )
 
     assert await pacing.ready(ctx, umo) is True
+
+
+def test_pacing_settings_defaults_and_clamp():
+    """默认 5/30/60 分钟；配置颠倒时按静默 ≤ 放宽 ≤ 强制归一化。"""
+    settings = pacing.settings_from_config({})
+    assert (
+        settings.idle_seconds,
+        settings.defer_seconds,
+        settings.force_seconds,
+    ) == (300, 1800, 3600)
+
+    settings = pacing.settings_from_config(
+        {
+            "push_idle_minutes": 10,
+            "push_defer_minutes": 5,
+            "push_force_minutes": 1,
+        }
+    )
+    assert settings.idle_seconds == 600
+    assert settings.defer_seconds == 600
+    assert settings.force_seconds == 600
+
+    settings = pacing.settings_from_config(
+        {
+            "push_idle_minutes": "0",
+            "push_defer_minutes": "15",
+            "push_force_minutes": "45",
+        }
+    )
+    assert settings.idle_seconds == 0
+    assert settings.defer_seconds == 900
+    assert settings.force_seconds == 2700
+
+
+def test_pacing_decide_paths():
+    """四种结论：正常发、放宽发、强制发、继续等。"""
+    settings = pacing.Settings(idle_seconds=300, defer_seconds=1800, force_seconds=3600)
+    assert pacing.decide(pacing.SessionState(False, 300), 0, settings) == pacing.SEND
+    assert pacing.decide(pacing.SessionState(False, None), 0, settings) == pacing.SEND
+    assert pacing.decide(pacing.SessionState(False, 10), 1799, settings) == pacing.WAIT
+    assert (
+        pacing.decide(pacing.SessionState(False, 10), 1800, settings)
+        == pacing.SEND_RELAXED
+    )
+    assert pacing.decide(pacing.SessionState(True, 10), 3599, settings) == pacing.WAIT
+    assert (
+        pacing.decide(pacing.SessionState(True, 10), 3600, settings)
+        == pacing.SEND_FORCED
+    )
 
 
 async def test_push_deferred_while_turn_active(monkeypatch, tmp_path):
@@ -806,10 +890,11 @@ async def test_push_waits_for_idle_window(monkeypatch, tmp_path):
 
 
 async def test_push_max_defer_sends_without_history(monkeypatch, tmp_path):
-    """等满 30 分钟仍凑不满静默窗口：锁一释放就发，但不写会话历史。"""
+    """排队超过放宽等待仍凑不满静默窗口：锁一释放就发，但不写会话历史。"""
     umo = "a:GroupMessage:1"
+    clock = FakeClock()
     monkeypatch.setattr(pacing, "POLL_SECONDS", 0.01)
-    monkeypatch.setattr(pacing, "MAX_DEFER_SECONDS", 0)
+    monkeypatch.setattr(main_mod, "time", clock)
     store = FakeEventStore(
         {"turn.started": [FakeSeqEvent(2)], "turn.finished": [FakeSeqEvent(1)]}
     )
@@ -828,7 +913,8 @@ async def test_push_max_defer_sends_without_history(monkeypatch, tmp_path):
         await plugin._notify(target, change, [("模拟总结", [umo])])
         task = plugin._push_workers[umo]
 
-        # 锁释放，但刚结束不到 5 分钟；30 分钟退让策略应允许发送
+        # 锁释放，但刚结束不到静默窗口；已排队超过放宽等待，应直接发
+        clock.now = 1801
         store.events_by_type["turn.finished"] = [
             FakeSeqEvent(3, created_at=datetime.now(UTC))
         ]
@@ -841,10 +927,11 @@ async def test_push_max_defer_sends_without_history(monkeypatch, tmp_path):
 
 
 async def test_push_force_send_after_hard_cap(monkeypatch, tmp_path):
-    """忙到硬上限（疑似崩溃残留的 turn）时只发消息，不再无限等待。"""
+    """忙到强制发送上限（疑似崩溃残留的 turn）时只发消息，不再无限等待。"""
     umo = "a:GroupMessage:1"
+    clock = FakeClock()
     monkeypatch.setattr(pacing, "POLL_SECONDS", 0.01)
-    monkeypatch.setattr(pacing, "FORCE_SEND_SECONDS", 0)
+    monkeypatch.setattr(main_mod, "time", clock)
     store = FakeEventStore(
         {"turn.started": [FakeSeqEvent(2)], "turn.finished": [FakeSeqEvent(1)]}
     )
@@ -862,6 +949,7 @@ async def test_push_force_send_after_hard_cap(monkeypatch, tmp_path):
     try:
         await plugin._notify(target, change, [("模拟总结", [umo])])
         task = plugin._push_workers[umo]
+        clock.now = 3601
         await asyncio.wait_for(task, timeout=2)
     finally:
         await _stop_push_workers(plugin)

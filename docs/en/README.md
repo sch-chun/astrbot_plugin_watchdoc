@@ -92,7 +92,7 @@ When a selector matches content, a "Selector matches" bottom panel appears under
 
 Push sessions are chosen from sessions known to AstrBot, or you can enter a UMO manually (e.g. `aiocqhttp:GroupMessage:123456`). Multiple values are allowed; if left empty, detected changes are only archived, not pushed.
 
-Before pushing, Watchdoc checks whether the session has an Agent turn in progress: if so, the push waits in a per-session queue and is sent only after the session has been quiet for 5 minutes. This avoids interrupting a conversation and avoids the conversation-store optimistic lock. If the queue waits more than 30 minutes and the 5-minute quiet window still is not met, the message is sent as soon as no turn is running, without writing session history; after 60 minutes of continuous activity (possibly a stale `turn.started` left by a crash), it sends the message anyway so the queue cannot get stuck forever. The delayed queue is dropped when the plugin reloads; the change itself stays in the archive.
+Before pushing, Watchdoc checks whether the session has an Agent turn in progress: if so, the push waits in a per-session queue and is sent only after the session has been quiet for `push_idle_minutes` (5 minutes by default). This avoids interrupting a conversation and avoids the conversation-store optimistic lock. If the queue waits more than `push_defer_minutes` (30 minutes by default) and the quiet window still is not met, the message is sent as soon as no turn is running, without writing session history; after `push_force_minutes` (60 minutes by default) of continuous activity (possibly a stale `turn.started` left by a crash), it sends the message anyway so the queue cannot get stuck forever. The delayed queue is dropped when the plugin reloads; the change itself stays in the archive.
 
 ### 2. Scheduled job
 
@@ -118,6 +118,9 @@ After saving, `watchdoc:check` appears automatically on the dashboard's "Schedul
 | Option | Default | Description |
 | --- | --- | --- |
 | `cron` | `0 */6 * * *` | Check interval, five-field cron expression |
+| `push_idle_minutes` | `5` | Push quiet window (minutes): push only after the session has no running Agent turn and has been quiet this long; `0` sends as soon as no turn is running |
+| `push_defer_minutes` | `30` | Queue relax wait (minutes): if the queue waits this long and the quiet window is still unmet, send once the turn ends, skipping history; values below the quiet window are treated as the quiet window |
+| `push_force_minutes` | `60` | Force send cap (minutes): if the queue is still considered busy after this long, send the message without history; values below the relax wait are treated as the relax wait |
 | `summary_provider` | empty | Model for summarization; empty uses AstrBot's default chat model |
 | `enable_log_summary` | `false` | Standalone log summary: when on, an extra one-line summary is generated from the full diff and stored in the change archive; costs one more model call |
 | `log_summary_provider` | empty | Log summary model, e.g. a lighter model just for this; shown only when standalone log summary is on; empty uses the default model |

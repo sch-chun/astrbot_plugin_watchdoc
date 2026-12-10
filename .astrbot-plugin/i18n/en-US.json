@@ -9,6 +9,18 @@
       "description": "Check interval",
       "hint": "Five-field cron; every 6 hours by default. The job appears on the dashboard's Scheduled Tasks page: created automatically when targets exist, removed when they're cleared. Changes take effect after a plugin reload or when targets are saved. Add targets on the plugin detail page under 'Watchdoc Config'."
     },
+    "push_idle_minutes": {
+      "description": "Push quiet window",
+      "hint": "Only push after the session has no running Agent turn and has been quiet for this many minutes, so an ongoing conversation is not interrupted. 0 means push as soon as no turn is running. Default: 5 minutes."
+    },
+    "push_defer_minutes": {
+      "description": "Queue relax wait",
+      "hint": "If a queued push waits longer than this and the quiet window is still not met, send it as soon as no turn is running, skipping session-history writes so the conversation is not interrupted. Values below the quiet window are treated as the quiet window. Default: 30 minutes."
+    },
+    "push_force_minutes": {
+      "description": "Force send cap",
+      "hint": "If a queued push is still considered busy after this many minutes (possibly a stale turn.started left by a crash), send the message without writing session history so the queue cannot get stuck. Values below the relax wait are treated as the relax wait. Default: 60 minutes."
+    },
     "summary_provider": {
       "description": "Model for summarization",
       "hint": "Leave empty to use AstrBot's default chat model."
