@@ -5,6 +5,30 @@
         "default": "0 */6 * * *",
         "hint": "五段式 cron，默认每 6 小时一次。任务会出现在面板的定时任务页：有监控项时自动创建，清空监控项后自动撤掉，改动将在插件重载或保存监控项后按此处配置重置。监控项在插件详情页的「Watchdoc 配置」页面里添加"
     },
+    "push_idle_minutes": {
+        "description": "推送静默窗口",
+        "type": "int",
+        "default": 5,
+        "min": 0,
+        "max": 1440,
+        "hint": "会话没有进行中的 Agent 请求、且静默满这么多分钟才推送，避免打断用户正在进行的对话。设为 0 表示只要不在对话中就立即推送。默认 5 分钟"
+    },
+    "push_defer_minutes": {
+        "description": "排队放宽等待",
+        "type": "int",
+        "default": 30,
+        "min": 0,
+        "max": 2880,
+        "hint": "推送排队超过这么多分钟仍凑不满静默窗口时，只要当前没有进行中的 turn 就立即发送，但跳过会话历史写入，避免打断用户对话。小于静默窗口时按静默窗口处理。默认 30 分钟"
+    },
+    "push_force_minutes": {
+        "description": "强制发送上限",
+        "type": "int",
+        "default": 60,
+        "min": 0,
+        "max": 4320,
+        "hint": "推送排队超过这么多分钟仍判断为忙（可能是崩溃残留的 turn.started）时，只发消息、不写会话历史，避免推送被永久卡住。小于排队放宽等待时按前者处理。默认 60 分钟"
+    },
     "summary_provider": {
         "description": "总结用模型",
         "type": "string",

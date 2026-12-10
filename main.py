@@ -1126,6 +1126,10 @@ class WatchdocPlugin(Star):
         if not pushed:
             logger.warning(f"[watchdoc] 未配置推送会话，结果仅落盘：{title}")
 
+    def _pacing_settings(self) -> pacing.Settings:
+        """按当前配置取推送节流阈值（配置改动下一轮轮询即生效）。"""
+        return pacing.settings_from_config(self.config)
+
     async def _queue_push(
         self, umo: str, title: str, doc_lines: str, text: str
     ) -> None:
@@ -1133,7 +1137,7 @@ class WatchdocPlugin(Star):
 
         正在跑的 Agent turn 会在开始时绑定会话 leaf，外部此时追加任何上下文
         都会让 Loop 提交时撞乐观锁；同时为避免打断用户对话，还要求会话静默
-        满 `pacing.IDLE_SECONDS`。
+        满配置的静默窗口。
 
         Args:
             umo: 会话标识。
@@ -1141,11 +1145,16 @@ class WatchdocPlugin(Star):
             doc_lines: 推送开头的变化文档列表。
             text: 完整推送正文。
         """
-        if await pacing.ready(self.context, umo):
+        if await pacing.ready(self.context, umo, self._pacing_settings().idle_seconds):
             await self._deliver_push(umo, title, doc_lines, text)
             return
         self._pending_pushes.setdefault(umo, []).append(
-            {"title": title, "doc_lines": doc_lines, "text": text}
+            {
+                "title": title,
+                "doc_lines": doc_lines,
+                "text": text,
+                "enqueued_at": time.monotonic(),
+            }
         )
         logger.info(f"[watchdoc] {umo} 正在对话或未满空闲窗口，推送已排队")
         self._ensure_push_worker(umo)
@@ -1162,34 +1171,37 @@ class WatchdocPlugin(Star):
 
         等待分三段，越往后越宽松，但任何一段都不会在 turn 进行中写历史：
 
-        1. 正常等待：turn 结束且静默满 `pacing.IDLE_SECONDS` 才发；
-        2. 超过 `pacing.MAX_DEFER_SECONDS`：不再强等静默窗口，只要 turn
+        1. 正常等待：turn 结束且静默满 `push_idle_minutes` 才发；
+        2. 排队超过 `push_defer_minutes`：不再强等静默窗口，只要 turn
            已结束就发，但跳过会话历史写入（用户一直在聊，别打断）；
-        3. 超过 `pacing.FORCE_SEND_SECONDS` 还判断为忙（可能是崩溃残留的
+        3. 排队超过 `push_force_minutes` 还判断为忙（可能是崩溃残留的
            `turn.started`）：只发消息、不写历史，避免推送永久卡死。
+
+        阈值每轮重新读取，面板改配置后无需重载插件即可生效。
         """
-        started = time.monotonic()
         try:
             while self._pending_pushes.get(umo):
-                elapsed = time.monotonic() - started
-                if not await pacing.turn_active(self.context, umo):
-                    idle = await pacing.idle_seconds(self.context, umo)
-                    if idle is None or idle >= pacing.IDLE_SECONDS:
-                        await self._drain_pushes(umo, skip_history=False)
-                        # drain 期间可能又排进新推送；交给下一轮循环继续处理
-                        continue
-                    if elapsed >= pacing.MAX_DEFER_SECONDS:
-                        logger.info(
-                            f"[watchdoc] {umo} 排队超过 "
-                            f"{pacing.MAX_DEFER_SECONDS // 60} 分钟仍未满静默窗口，"
-                            "锁已释放，改为立即推送并跳过会话历史写入"
-                        )
-                        await self._drain_pushes(umo, skip_history=True)
-                        continue
-                if elapsed >= pacing.FORCE_SEND_SECONDS:
+                settings = self._pacing_settings()
+                head = self._pending_pushes[umo][0]
+                elapsed = time.monotonic() - head.get("enqueued_at", time.monotonic())
+                state = await pacing.inspect(self.context, umo)
+                action = pacing.decide(state, elapsed, settings)
+                if action == pacing.SEND:
+                    await self._drain_pushes(umo, skip_history=False)
+                    # drain 期间可能又排进新推送；交给下一轮循环继续处理
+                    continue
+                if action == pacing.SEND_RELAXED:
+                    logger.info(
+                        f"[watchdoc] {umo} 排队超过 "
+                        f"{settings.defer_seconds / 60:g} 分钟仍未满静默窗口，"
+                        "锁已释放，改为立即推送并跳过会话历史写入"
+                    )
+                    await self._drain_pushes(umo, skip_history=True)
+                    continue
+                if action == pacing.SEND_FORCED:
                     logger.warning(
-                        f"[watchdoc] {umo} 忙超过 "
-                        f"{pacing.FORCE_SEND_SECONDS // 60} 分钟，"
+                        f"[watchdoc] {umo} 排队超过 "
+                        f"{settings.force_seconds / 60:g} 分钟仍判断为忙，"
                         "无法确认空闲，改为立即推送并跳过会话历史写入"
                     )
                     await self._drain_pushes(umo, skip_history=True)
@@ -1245,7 +1257,9 @@ class WatchdocPlugin(Star):
             return
         if not skip_history:
             # 发送可能花掉几秒，这期间用户可能又开了新对话；写历史前再确认一次
-            if await pacing.ready(self.context, umo):
+            if await pacing.ready(
+                self.context, umo, self._pacing_settings().idle_seconds
+            ):
                 try:
                     await self._append_history(umo, title, doc_lines, text)
                 except Exception as exc:  # noqa: BLE001
