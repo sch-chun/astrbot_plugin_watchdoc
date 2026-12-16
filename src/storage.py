@@ -165,6 +165,7 @@ def archive(
     deliveries: list[tuple[str, list[str]]],
     log_summary: str = "",
     max_history: int = 0,
+    decisions: list[dict] | None = None,
 ) -> None:
     """把本次变更存档到插件数据目录。
 
@@ -177,6 +178,8 @@ def archive(
             为空字符串表示未生成。
         max_history: 每个监控项保留的变更记录条数；<=0 时使用内置默认上限
             ``MAX_HISTORY_PER_TARGET``，便于调用方省略该参数。
+        decisions: 各组推送决策（含被拦截组），每项含 umos / push / reason / source；
+            None 表示未开启决策，存档不写入决策段落。
     """
     # 记录条数上限：优先用配置项 max_history，未配置/非法时回退内置默认上限
     eff_max = max_history if max_history and max_history > 0 else MAX_HISTORY_PER_TARGET
@@ -191,6 +194,26 @@ def archive(
         f"```diff\n{d.get('diff') or ''}\n```\n\n"
         for d in docs
     )
+    # 推送决策段落：放在「变化文档」之后、日志摘要之前，不干扰上面 summary 切片解析；
+    # 旧 .md 没有该段落，重建时按空列表处理。
+    decision_entries: list[dict] = []
+    for item in decisions or []:
+        decision_entries.append(
+            {
+                "umos": [str(u) for u in (item.get("umos") or [])],
+                "push": bool(item.get("push")),
+                "reason": str(item.get("reason") or ""),
+                "source": str(item.get("source") or "model"),
+            }
+        )
+    decision_section = ""
+    if decision_entries:
+        lines = []
+        for entry in decision_entries:
+            tag = "推送" if entry["push"] else "拦截"
+            umos = ", ".join(entry["umos"]) or "-"
+            lines.append(f"- [{tag}] {umos} · {entry['source']}：{entry['reason']}")
+        decision_section = "## 推送决策\n\n" + "\n".join(lines) + "\n\n"
     # 日志摘要作为独立段落附在末尾（在「变化文档」之后），不影响上面
     # 「## AI 总结 … ## 变化文档」之间的 summary 切片解析；旧 .md 重建时
     # 也只多认一个尾部段落。
@@ -208,6 +231,7 @@ def archive(
         f"{persona_note}\n"
         f"## AI 总结\n\n{summary}\n\n"
         f"## 变化文档（{len(docs)} 篇）\n\n{doc_blocks}"
+        f"{decision_section}"
         f"{log_section}",
         encoding="utf-8",
     )
@@ -218,27 +242,26 @@ def archive(
     # 同步维护结构化索引 index.json，供列表接口 O(1) 读取并支持分页。
     # 仅在索引已存在时追加；存量文件夹（无 index.json）由 read_index 在列表
     # 接口首次访问时从 .md 重建并写回，这里不重建以免与刚写的 .md 重复计入。
-    update_index(
-        folder,
-        {
-            "id": stamp,
-            "target_id": str(target.get("id") or "target"),
-            "target_name": str(target.get("name") or target.get("id") or "target"),
-            "time": now.strftime("%Y-%m-%d %H:%M:%S"),
-            "summary": summary,
-            "log_summary": log_summary,
-            "doc_count": len(docs),
-            "docs": [
-                {
-                    "name": d.get("name") or "",
-                    "url": d.get("url") or "",
-                    "diff": d.get("diff") or "",
-                }
-                for d in docs
-            ],
-        },
-        eff_max,
-    )
+    entry = {
+        "id": stamp,
+        "target_id": str(target.get("id") or "target"),
+        "target_name": str(target.get("name") or target.get("id") or "target"),
+        "time": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "summary": summary,
+        "log_summary": log_summary,
+        "doc_count": len(docs),
+        "docs": [
+            {
+                "name": d.get("name") or "",
+                "url": d.get("url") or "",
+                "diff": d.get("diff") or "",
+            }
+            for d in docs
+        ],
+    }
+    if decision_entries:
+        entry["decisions"] = decision_entries
+    update_index(folder, entry, eff_max)
 
 
 # 存量 .md 重建索引用的轻量解析：仅取列表接口需要的字段，不做严格校验。
@@ -249,6 +272,38 @@ _DOC_BLOCK_RE = re.compile(
     r"###\s+(?P<name>.+?)\s*\n- 地址:\s*(?P<url>\S+)\s*\n*```diff\n(?P<diff>.*?)```",
     re.DOTALL,
 )
+# 推送决策段落里的每条决策：- [推送|拦截] umos · source：reason
+_DECISION_LINE_RE = re.compile(
+    r"^- \[(推送|拦截)\] (?P<umos>.*?)(?: · (?P<source>[A-Za-z0-9_]+))?："
+    r"(?P<reason>.*)$",
+    re.MULTILINE,
+)
+
+
+def _parse_decisions(text: str) -> list[dict]:
+    """从存档 .md 解析「## 推送决策」段落；旧存档没有该段落返回空列表。"""
+    if "## 推送决策" not in text:
+        return []
+    section = text.split("## 推送决策", 1)[1]
+    # 截到下一个二级标题（如 ## 日志摘要），只看本段落
+    section = section.split("\n## ", 1)[0]
+    decisions: list[dict] = []
+    for m in _DECISION_LINE_RE.finditer(section):
+        raw_umos = m.group("umos").strip()
+        umos = (
+            []
+            if raw_umos == "-"
+            else [u.strip() for u in raw_umos.split(",") if u.strip()]
+        )
+        decisions.append(
+            {
+                "umos": umos,
+                "push": m.group(1) == "推送",
+                "reason": m.group("reason").strip(),
+                "source": m.group("source") or "model",
+            }
+        )
+    return decisions
 
 
 def _parse_record_md(md_path: Path, folder_name: str) -> dict | None:
@@ -275,7 +330,8 @@ def _parse_record_md(md_path: Path, folder_name: str) -> dict | None:
         }
         for m in _DOC_BLOCK_RE.finditer(text)
     ]
-    return {
+    decisions = _parse_decisions(text)
+    record = {
         "id": md_path.stem,
         "target_id": folder_name,
         "target_name": title_m.group(1).strip() if title_m else folder_name,
@@ -285,6 +341,9 @@ def _parse_record_md(md_path: Path, folder_name: str) -> dict | None:
         "doc_count": len(docs),
         "docs": docs,
     }
+    if decisions:
+        record["decisions"] = decisions
+    return record
 
 
 def rebuild_index(folder: Path) -> list[dict]:

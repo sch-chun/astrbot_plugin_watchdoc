@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.1.1-green)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.2.0-green)](CHANGELOG.md)
 
 ---
 
@@ -38,8 +38,14 @@
   │     └─ 相同 → 直接返回（零 LLM 调用）
   │
   └─ 有变化 → 生成 unified diff
-        ├─ 按推送会话的人格分组（人格相同共用一份总结）
-        ├─ 调 LLM 总结（单次调用，或开启 Agent 循环让模型自己查原文）
+        ├─（可选）推送决策 Agent 判断是否值得推送（单监控项只决策一次，
+        │  只看任务指令 + diff，不带历史/记忆）：可查阅原文、使用已启用的
+        │  只读工具查证，最后调用 watchdoc_decide 提交结论
+        │     └─ 不推送 → 存档（含决策理由）后结束，不读上下文、不总结、不推送
+        ├─ 按推送会话的人格分组（开启会话历史时逐会话），为该组组装上下文
+        │  （LivingMemory 记忆 + 会话历史）
+        ├─ 调 LLM 总结（单次调用，或开启 Agent 循环让模型自己查原文；
+        │  决策通过时的决策理由随 prompt 传入，作为总结重点参考）
         ├─ 等会话空闲后推送到配置的会话，并追加进会话历史
         ├─（可选）按 meme_manager 配置追加一张表情包
         └─ 存档到插件数据目录
@@ -124,6 +130,9 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 | `summary_provider` | 留空 | 总结用模型，留空则使用 AstrBot 的默认对话模型 |
 | `enable_log_summary` | `false` | 独立日志摘要：开启后额外用全文 diff 生成一句话摘要，记入变更存档；会多一次模型调用 |
 | `log_summary_provider` | 留空 | 日志摘要模型，指定更轻量模型专门出摘要；仅在开启独立日志摘要时显示，留空用默认模型 |
+| `decision_enabled` | `false` | 推送决策：开启后每次检测到变化先由决策 Agent 判断是否值得推送，再决定是否总结并推送；被拦截的变更仍存档并写明理由 |
+| `decision_provider` | 留空 | 决策用模型，可指定更轻量模型专门做判断；仅在开启推送决策时显示，留空用默认模型 |
+| `decision_max_steps` | `8` | 决策 Agent 最大轮次；仅在开启推送决策时显示；达到上限仍未提交决策时按推送处理 |
 | `max_history` | `50` | 每个监控项保留的变更记录条数（1–500），超出删最旧 |
 | `use_session_persona` | `true` | 按推送会话的人格生成总结；人格相同的会话共用一份 |
 | `livingmemory_top_k` | `0` | `0`=关闭长期记忆参考（默认）；`>0`=总结时从 LivingMemory 召回最近 N 条相关记忆，需已安装并启用该插件 |
@@ -165,7 +174,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 ## 开发
 
 ```bash
-pytest -q            # 259 条用例，全部离线，不依赖网络
+pytest -q            # 287 条用例，全部离线，不依赖网络
 ruff format . && ruff check .
 ```
 

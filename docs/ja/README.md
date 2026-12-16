@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../../LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.1.1-green)](../../CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.2.0-green)](../../CHANGELOG.md)
 
 ---
 
@@ -124,6 +124,9 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 | `summary_provider` | 空欄 | 要約用モデル。空欄なら AstrBot の既定チャットモデル |
 | `enable_log_summary` | `false` | 独立ログ要約：オンにすると全文 diff から 1 行要約を追加生成し、変更アーカイブに記録；モデル呼び出しが 1 回増える |
 | `log_summary_provider` | 空欄 | ログ要約モデル。専用に軽量モデルを指定可；独立ログ要約がオンのときだけ表示；空欄なら既定モデル |
+| `decision_enabled` | `false` | プッシュ判定：オンにすると、変化検出時に判定エージェントが送信価値を先に判断してから要約・送信する；送信しない変更も理由付きで変更履歴に記録 |
+| `decision_provider` | 空欄 | 判定用モデル。専用に軽量モデルを指定可；プッシュ判定がオンのときだけ表示；空欄なら既定モデル |
+| `decision_max_steps` | `8` | 判定エージェントの最大ラウンド数；プッシュ判定がオンのときだけ表示；上限までに判定が出ない場合は送信として扱う |
 | `max_history` | `50` | 監視項目ごとに保持する変更記録数（1–500）、超過分は最古から削除 |
 | `use_session_persona` | `true` | プッシュ先セッションの人格ごとに要約を生成；同じ人格のセッションは 1 つを共有 |
 | `livingmemory_top_k` | `0` | `0`=長期記憶参照オフ（既定）；`>0`=要約時に LivingMemory から直近の関連記憶 N 件を呼び出す。プラグインのインストールと有効化が必要 |
