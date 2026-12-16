@@ -138,6 +138,7 @@ async def summarize(
     changed_docs: list[dict],
     persona_prompt: str = "",
     history: str = "",
+    decision_reason: str = "",
 ) -> str:
     """调用 LLM 总结若干变化文档。
 
@@ -148,6 +149,8 @@ async def summarize(
         persona_prompt: 会话人格的 system prompt，非空时追加到系统提示。
         history: 推送会话最近的对话历史，非空时追加到 user 轮末尾，
             放在结尾能让稳定的文档 diff 前缀多命中提示缓存。
+        decision_reason: 推送决策通过时的理由，非空时作为总结重点的参考，
+            放在任务指令之后、会话历史之前（同监控项跨组稳定，不破坏前缀缓存）。
 
     Returns:
         总结文本。调用失败时返回带说明的原文片段。
@@ -173,8 +176,13 @@ async def summarize(
         + "\n\n".join(parts)
         + f"\n\n{task_instruction(target)}"
     )
+    if decision_reason:
+        prompt += (
+            "\n\n推送决策理由（说明本次变更为何值得推送，可据此确定总结重点，"
+            "不要照抄成结论，也不要把理由当成额外事实）：\n" + decision_reason
+        )
     if history:
-        # 会话历史放在 user 轮最末：上面的文档 diff + 任务指令是稳定前缀，
+        # 会话历史放在 user 轮最末：上面的文档 diff + 任务指令 + 决策理由是稳定前缀，
         # 跨会话多命中提示缓存；历史本身随会话不同，不影响前缀缓存。
         prompt += (
             "\n\n以下是该推送会话最近的对话历史，仅供你理解上下文，"
@@ -258,6 +266,7 @@ async def summarize_with_agent(
     tools: ToolSet,
     max_steps: int,
     history: str = "",
+    decision_reason: str = "",
 ) -> str:
     """用 agent 循环生成总结，模型可自行调用工具查阅原文。
 
@@ -270,6 +279,7 @@ async def summarize_with_agent(
         tools: 可用工具集。
         max_steps: 最大工具调用轮次。
         history: 推送会话最近的对话历史，非空时追加到 user 轮末尾。
+        decision_reason: 推送决策通过时的理由，非空时作为总结重点的参考。
 
     Returns:
         总结文本。
@@ -304,6 +314,11 @@ async def summarize_with_agent(
         f"或用 {DOC_TOOL_NAMES[1]} 在指定文档中搜索关键词。\n"
         f"可用文档：{doc_list}"
     )
+    if decision_reason:
+        prompt += (
+            "\n\n推送决策理由（说明本次变更为何值得推送，可据此确定总结重点，"
+            "不要照抄成结论，也不要把理由当成额外事实）：\n" + decision_reason
+        )
     if history:
         # 与单次调用一致：历史放 user 轮最末，固定文档前缀多命中提示缓存
         prompt += (

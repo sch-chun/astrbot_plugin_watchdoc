@@ -33,6 +33,18 @@
       "description": "Log summary model",
       "hint": "Leave empty to use AstrBot's default chat model; you can also pick a lighter model just for log summaries."
     },
+    "decision_enabled": {
+      "description": "Push decision",
+      "hint": "When enabled, a decision agent first judges whether each detected change is worth pushing to users before deciding whether to generate a summary and push it. Skipped changes are still archived with the reason recorded. The decision agent can read the before/after text and use enabled read-only tools (web search, local file reads, etc.) for verification. Off keeps the original behavior."
+    },
+    "decision_provider": {
+      "description": "Decision model",
+      "hint": "Leave empty to use AstrBot's default chat model; you can also pick a lighter model just for push decisions."
+    },
+    "decision_max_steps": {
+      "description": "Decision agent max steps",
+      "hint": "Maximum tool-call rounds the decision agent may use while verifying, default 8. If no decision is submitted by the limit, the change is pushed by default."
+    },
     "max_history": {
       "description": "Change records kept per target",
       "hint": "Older records are deleted automatically beyond this limit."
@@ -193,6 +205,12 @@
           "unnamed": "(Unnamed)",
           "summaryLog": "Log summary",
           "summaryAI": "AI summary",
+          "decisionPush": "Pushed",
+          "decisionSkip": "Not pushed",
+          "decisionReason": "Decision reason: {reason}",
+          "decisionTitle": "Push decision",
+          "decisionFallback": "Fallback",
+          "decisionNoSession": "(No push sessions)",
           "viewOrig": "Before / after",
           "before": "Before",
           "after": "After",

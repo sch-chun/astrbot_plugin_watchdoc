@@ -22,19 +22,20 @@ import mimetypes
 import time
 from pathlib import Path
 
-from astrbot.api import AstrBotConfig, logger
+from astrbot.api import AstrBotConfig, ToolSet, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 from fastapi.responses import Response
 
-from .src import fetch, pacing, persona, storage, summary
+from .src import decision, fetch, pacing, persona, storage, summary
 from .src.constants import (
     CRON_JOB_NAME,
     CRON_NAME_PREFIX,
     DEFAULT_AGENT_STEPS,
     DEFAULT_CRON,
+    DEFAULT_DECISION_STEPS,
     DEFAULT_HISTORY_ROUNDS,
     PLUGIN_NAME,
     TARGETS_KEY,
@@ -198,6 +199,9 @@ class WatchdocPlugin(Star):
         self.history_dir.mkdir(parents=True, exist_ok=True)
         # agent 模式下工具靠会话 UMO 取本次变更数据，按 UMO 存以避免多监控项串味
         self._runs: dict[str, dict] = {}
+        # 决策 Agent 的运行数据单独存放：与总结路径分开，避免同一 UMO 互相覆盖；
+        # 除了 docs，还承载 watchdoc_decide 写入的 decision
+        self._decision_runs: dict[str, dict] = {}
         # 推送节流：会话忙/未满静默窗口时先排队，由每个会话自己的 worker 等待
         self._pending_pushes: dict[str, list[dict]] = {}
         self._push_workers: dict[str, asyncio.Task] = {}
@@ -454,81 +458,92 @@ class WatchdocPlugin(Star):
             logger.debug(f"[watchdoc] {tid} 无变化")
             return
 
-        # 人格不同的会话各生成一份总结，人格相同的共用一份；
         # 同一次检测里变化的文档合并进同一份总结
         change = {"docs": changed}
         deliveries = []
-        livingmemory_top_k = int(self.config.get("livingmemory_top_k", 0) or 0)
-        use_persona = bool(self.config.get("use_session_persona", True))
-        if livingmemory_top_k > 0:
-            self._lm_bridge.clear_cache()
-        raw = self.config.get("history_rounds")
-        rounds = int(raw) if raw is not None else DEFAULT_HISTORY_ROUNDS
-        if rounds != 0:
-            # 参考会话对话历史（>0=最近 N 轮；-1=全部）：历史是会话私有的、无法跨
-            # 会话共享，只能逐会话单独总结（人格相同也不再共用）——代价是 token 翻倍。
-            for umo in self._iter_target_umos(target):
-                persona = await self._resolve_persona(umo) if use_persona else None
-                group = {
-                    "umos": [umo],
-                    "prompt": (persona or {}).get("prompt") or "",
-                    "tools": (persona or {}).get("tools", None),
-                }
-                try:
-                    history_text = await self._read_session_history(umo, rounds)
-                except Exception as exc:  # noqa: BLE001
-                    # 单会话历史读不到不能拖垮其余会话，也不影响本次变更总结
-                    logger.error(f"[watchdoc] 读取 {umo} 会话历史失败: {exc}")
-                    history_text = ""
-                if livingmemory_top_k > 0:
-                    try:
-                        memory_text = await self._lm_bridge.recall_into_history(
-                            target=target,
-                            changed_docs=change["docs"],
-                            umo=umo,
-                            use_persona=use_persona,
-                            history_on=True,
-                            group_umos=[umo],
-                            top_k=livingmemory_top_k,
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        # 单会话记忆召回失败不能拖垮其余会话，也不影响本次变更总结
-                        logger.error(f"[watchdoc] 召回 LivingMemory 失败: {exc}")
-                        memory_text = ""
-                    if memory_text:
-                        history_text = (memory_text + "\n" + history_text).strip()
+        # 单监控项每次检查只决策一次（不随人格分组 / 会话数翻倍）；
+        # 决策关闭时保持为空，存档结构不变
+        decisions: list[dict] = []
+        decision_enabled = bool(self.config.get("decision_enabled", False))
+        if decision_enabled:
+            result = await self._decide(target, change)
+            decisions.append({**result, "umos": self._iter_target_umos(target)})
+
+        # 被决策拦截时不读会话历史、不召回记忆、不生成总结，直接进入存档
+        all_skipped = bool(decisions) and not decisions[0]["push"]
+        # 模型给出的决策理由作为总结重点参考；兜底理由（未产出决策）不传
+        decision_reason = (
+            str(decisions[0].get("reason") or "")
+            if decisions
+            and decisions[0].get("push")
+            and decisions[0].get("source") == "model"
+            else ""
+        )
+        if not all_skipped:
+            # 人格不同的会话各生成一份总结，人格相同的共用一份；
+            # 同一次检测里变化的文档合并进同一份总结
+            livingmemory_top_k = int(self.config.get("livingmemory_top_k", 0) or 0)
+            use_persona = bool(self.config.get("use_session_persona", True))
+            if livingmemory_top_k > 0:
+                self._lm_bridge.clear_cache()
+            raw = self.config.get("history_rounds")
+            rounds = int(raw) if raw is not None else DEFAULT_HISTORY_ROUNDS
+            history_on = rounds != 0
+
+            # 汇总每组的上下文（长期记忆 + 会话历史），供该组总结使用
+            plans: list[dict] = []
+            if history_on:
+                # 参考会话对话历史（>0=最近 N 轮；-1=全部）：历史是会话私有的、无法跨
+                # 会话共享，只能逐会话单独处理（人格相同也不再共用）——代价是 token 翻倍。
+                for umo in self._iter_target_umos(target):
+                    persona = await self._resolve_persona(umo) if use_persona else None
+                    group = {
+                        "umos": [umo],
+                        "prompt": (persona or {}).get("prompt") or "",
+                        "tools": (persona or {}).get("tools", None),
+                    }
+                    context_text = await self._build_context(
+                        target,
+                        change,
+                        umo=umo,
+                        group=group,
+                        use_persona=use_persona,
+                        history_on=True,
+                        rounds=rounds,
+                        livingmemory_top_k=livingmemory_top_k,
+                    )
+                    plans.append({"group": group, "context": context_text})
+            else:
+                # 关闭历史参考：按人格分组，人格相同的会话共用一份（token 最省）
+                for group in await self._group_sessions_by_persona(target):
+                    umo = group["umos"][0] if group["umos"] else ""
+                    context_text = await self._build_context(
+                        target,
+                        change,
+                        umo=umo,
+                        group=group,
+                        use_persona=use_persona,
+                        history_on=False,
+                        rounds=rounds,
+                        livingmemory_top_k=livingmemory_top_k,
+                    )
+                    plans.append({"group": group, "context": context_text})
+
+            for plan in plans:
                 summary_text = await self._make_summary(
-                    target, change, group, history_text
+                    target,
+                    change,
+                    plan["group"],
+                    plan["context"],
+                    decision_reason,
                 )
-                deliveries.append((summary_text, [umo]))
-        else:
-            # 关闭历史参考：按人格分组，人格相同的会话共用一份总结（token 最省）
-            for group in await self._group_sessions_by_persona(target):
-                history_text = ""
-                if livingmemory_top_k > 0:
-                    try:
-                        memory_text = await self._lm_bridge.recall_into_history(
-                            target=target,
-                            changed_docs=change["docs"],
-                            umo=(group["umos"][0] if group["umos"] else ""),
-                            use_persona=use_persona,
-                            history_on=False,
-                            group_umos=group["umos"],
-                            top_k=livingmemory_top_k,
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        logger.error(f"[watchdoc] 召回 LivingMemory 失败: {exc}")
-                        memory_text = ""
-                    history_text = memory_text
-                summary_text = await self._make_summary(
-                    target, change, group, history_text
-                )
-                deliveries.append((summary_text, group["umos"]))
+                deliveries.append((summary_text, plan["group"]["umos"]))
 
         # 独立日志摘要：开启时额外调一次 AI，只传全文 diff、不带任何人格/历史，
         # 产出一句话日志摘要用于变更记录展示。失败不影响主总结与推送。
+        # 决策开启且被拦截时不调用（没有推送内容，省一次模型调用）。
         log_summary = ""
-        if self.config.get("enable_log_summary", False):
+        if self.config.get("enable_log_summary", False) and not all_skipped:
             try:
                 log_summary = await self._make_log_summary(target, change)
             except Exception as exc:  # noqa: BLE001
@@ -539,13 +554,181 @@ class WatchdocPlugin(Star):
         raw_max = self.config.get("max_history")
         max_history = int(raw_max) if raw_max else 0
         self._archive(
-            target, change, deliveries, log_summary=log_summary, max_history=max_history
+            target,
+            change,
+            deliveries,
+            log_summary=log_summary,
+            max_history=max_history,
+            decisions=decisions or None,
         )
         await self._notify(target, change, deliveries)
-        logger.info(
-            f"[watchdoc] {tid} 检测到 {len(changed)} 篇文档变更并已提交推送"
-            f"（{len(deliveries)} 份总结；会话忙时会延后）"
-        )
+        if all_skipped:
+            logger.info(
+                f"[watchdoc] {tid} 检测到 {len(changed)} 篇文档变更，决策为不推送（已存档）"
+            )
+        else:
+            logger.info(
+                f"[watchdoc] {tid} 检测到 {len(changed)} 篇文档变更并已提交推送"
+                f"（{len(deliveries)} 份总结；会话忙时会延后）"
+            )
+
+    async def _build_context(
+        self,
+        target: dict,
+        change: dict,
+        *,
+        umo: str,
+        group: dict,
+        use_persona: bool,
+        history_on: bool,
+        rounds: int,
+        livingmemory_top_k: int,
+    ) -> str:
+        """组装一组推送会话的上下文：LivingMemory 记忆 + 会话历史。
+
+        仅在决策通过（或关闭决策）后、生成该组总结前调用。
+
+        Args:
+            target: 监控项配置。
+            change: 含 docs 的变更数据。
+            umo: 当前组代表会话（无会话时为空串）。
+            group: 推送分组。
+            use_persona: 是否按会话人格生成（决定记忆召回的人格过滤）。
+            history_on: 是否开启会话历史参考（即 history_rounds != 0）。
+            rounds: 历史轮数（-1 不限）。
+            livingmemory_top_k: 长期记忆召回条数；<=0 关闭。
+
+        Returns:
+            上下文文本；都没有时为空串。
+        """
+        history_text = ""
+        if history_on:
+            try:
+                history_text = await self._read_session_history(umo, rounds)
+            except Exception as exc:  # noqa: BLE001
+                # 单会话历史读不到不能拖垮其余会话，也不影响本次变更总结
+                logger.error(f"[watchdoc] 读取 {umo} 会话历史失败: {exc}")
+                history_text = ""
+        if livingmemory_top_k > 0:
+            try:
+                memory_text = await self._lm_bridge.recall_into_history(
+                    target=target,
+                    changed_docs=change["docs"],
+                    umo=umo,
+                    use_persona=use_persona,
+                    history_on=history_on,
+                    group_umos=[umo] if history_on else group["umos"],
+                    top_k=livingmemory_top_k,
+                )
+            except Exception as exc:  # noqa: BLE001
+                # 单会话记忆召回失败不能拖垮其余会话，也不影响本次变更总结
+                logger.error(f"[watchdoc] 召回 LivingMemory 失败: {exc}")
+                memory_text = ""
+            if memory_text:
+                history_text = (memory_text + "\n" + history_text).strip()
+        return history_text
+
+    async def _decide(self, target: dict, change: dict) -> dict:
+        """对监控项本次变更做一次是否推送的决策；任何失败都 fail-open 按推送兜底。
+
+        决策不带会话历史 / 长期记忆、不按人格分组，单监控项每次检查只调一次。
+
+        Args:
+            target: 监控项配置。
+            change: 含 docs 的变更数据。
+
+        Returns:
+            {"push": bool, "reason": str, "source": "model" | "fallback"}。
+        """
+        fallback = {
+            "push": True,
+            "reason": "未产出决策，默认推送",
+            "source": "fallback",
+        }
+        tid = str(target.get("id") or target.get("name") or "")
+        # 用合法的合成 UMO 绑定运行数据，与总结路径的会话键彻底隔离
+        umo = f"watchdoc:OtherMessage:{safe_name(tid) or 'target'}"
+        provider_id = str(self.config.get("decision_provider") or "")
+        if not provider_id:
+            provider_id = self._default_provider_id()
+        if not provider_id:
+            logger.warning("[watchdoc] 没有可用的决策模型，按兜底推送")
+            return fallback
+        max_steps = int(self.config.get("decision_max_steps") or 0)
+        if max_steps <= 0:
+            max_steps = DEFAULT_DECISION_STEPS
+
+        run: dict = {"target": target, "docs": change["docs"], "decision": None}
+        self._decision_runs[umo] = run
+        try:
+            await decision.decide_with_agent(
+                self.context,
+                target,
+                change["docs"],
+                umo,
+                provider_id,
+                self._decision_tool_set(),
+                max_steps,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # 即使循环后段出错，只要 watchdoc_decide 已记录过决策就仍然采信
+            logger.error(f"[watchdoc] 决策 Agent 执行失败，按已有记录处理: {exc}")
+        finally:
+            self._decision_runs.pop(umo, None)
+
+        recorded = run.get("decision")
+        if not isinstance(recorded, dict) or not isinstance(recorded.get("push"), bool):
+            return fallback
+        return {
+            "push": recorded["push"],
+            "reason": str(recorded.get("reason") or ""),
+            "source": "model",
+        }
+
+    def _decision_tool_set(self) -> ToolSet:
+        """组装决策 Agent 的工具集：全局只读工具 + 查阅原文工具 + decide 工具。"""
+        all_tools = summary.build_tool_set(self.context, None, None)
+        tools = decision.filter_readonly_tools(all_tools)
+        for tool in self._doc_tools():
+            tools.add_tool(tool)
+        tools.add_tool(decision.decision_tool(self._tool_decide))
+        return tools
+
+    async def _tool_decide(
+        self,
+        event: AstrMessageEvent,
+        push: bool | None = None,
+        reason: str = "",
+    ) -> str:
+        """记录决策 Agent 通过 watchdoc_decide 提交的最终决策。
+
+        Args:
+            event: 触发工具的事件，用来定位本次决策运行数据。
+            push: 是否推送。
+            reason: 判断理由。
+
+        Returns:
+            给模型的确认或参数修正提示。
+        """
+        run = self._decision_runs.get(event.unified_msg_origin)
+        if run is None:
+            return "当前没有正在进行的推送决策。"
+        if isinstance(push, str):
+            lowered = push.strip().lower()
+            if lowered in ("true", "1", "yes"):
+                push = True
+            elif lowered in ("false", "0", "no"):
+                push = False
+            else:
+                push = None
+        if not isinstance(push, bool):
+            return "参数 push 必须是布尔值 true 或 false，请修正后重新调用。"
+        reason_text = " ".join(str(reason or "").split())
+        if not reason_text:
+            return "参数 reason 不能为空，请补充判断依据后重新调用。"
+        # 重复调用取最后一次，允许模型修正判断
+        run["decision"] = {"push": push, "reason": reason_text}
+        return "决策已记录。"
 
     async def _fetch(self, url: str) -> str:
         """抓取页面 HTML，并按配置透传代理地址。
@@ -811,7 +994,12 @@ class WatchdocPlugin(Star):
         return normalize(text, patterns)
 
     async def _make_summary(
-        self, target: dict, change: dict, group: dict, history: str = ""
+        self,
+        target: dict,
+        change: dict,
+        group: dict,
+        history: str = "",
+        decision_reason: str = "",
     ) -> str:
         """生成一份总结，按配置决定走单次调用还是 agent 循环。
 
@@ -820,17 +1008,22 @@ class WatchdocPlugin(Star):
             change: 含 before / after / diff 的变更数据。
             group: 人格分组。
             history: 推送会话最近的对话历史，非空时追加到 prompt 末尾。
+            decision_reason: 推送决策通过时的理由，作为总结重点的参考。
 
         Returns:
             总结文本。
         """
         if (int(self.config.get("agent_max_steps") or 0)) > 0 and group["umos"]:
             try:
-                return await self._summarize_with_agent(target, change, group, history)
+                return await self._summarize_with_agent(
+                    target, change, group, history, decision_reason
+                )
             except Exception as exc:  # noqa: BLE001
                 # agent 跑挂不能吞掉这次变更，退回单次调用保证仍有总结
                 logger.error(f"[watchdoc] agent 总结失败，退回单次调用: {exc}")
-        return await self._summarize(target, change["docs"], group["prompt"], history)
+        return await self._summarize(
+            target, change["docs"], group["prompt"], history, decision_reason
+        )
 
     async def _make_log_summary(self, target: dict, change: dict) -> str:
         """生成一句话日志摘要，仅用全文 diff，不夹带人格/历史。
@@ -850,7 +1043,12 @@ class WatchdocPlugin(Star):
         return await summary.summarize_log(provider, target, change["docs"])
 
     async def _summarize_with_agent(
-        self, target: dict, change: dict, group: dict, history: str = ""
+        self,
+        target: dict,
+        change: dict,
+        group: dict,
+        history: str = "",
+        decision_reason: str = "",
     ) -> str:
         """用 agent 循环生成总结，模型可自行调用工具查阅原文。
 
@@ -859,6 +1057,7 @@ class WatchdocPlugin(Star):
             change: 含 before / after / diff 的变更数据。
             group: 人格分组。
             history: 推送会话最近的对话历史，非空时追加到 prompt 末尾。
+            decision_reason: 推送决策通过时的理由，作为总结重点的参考。
 
         Returns:
             总结文本。
@@ -880,6 +1079,7 @@ class WatchdocPlugin(Star):
                 self._build_tool_set(group["tools"]),
                 max_steps,
                 history,
+                decision_reason,
             )
         finally:
             self._runs.pop(umo, None)
@@ -923,7 +1123,9 @@ class WatchdocPlugin(Star):
         Returns:
             带行号的原文片段。
         """
-        run = self._runs.get(event.unified_msg_origin)
+        run = self._runs.get(event.unified_msg_origin) or self._decision_runs.get(
+            event.unified_msg_origin
+        )
         if run is None:
             return NO_RUN_MESSAGE
         doc_data = self._doc_by_ref(run, doc)
@@ -949,7 +1151,9 @@ class WatchdocPlugin(Star):
         Returns:
             带行号的命中片段。
         """
-        run = self._runs.get(event.unified_msg_origin)
+        run = self._runs.get(event.unified_msg_origin) or self._decision_runs.get(
+            event.unified_msg_origin
+        )
         if run is None:
             return NO_RUN_MESSAGE
         doc_data = self._doc_by_ref(run, doc)
@@ -1024,6 +1228,7 @@ class WatchdocPlugin(Star):
         changed_docs: list[dict],
         persona_prompt: str = "",
         history: str = "",
+        decision_reason: str = "",
     ) -> str:
         """调用 LLM 总结若干变化文档。
 
@@ -1032,12 +1237,18 @@ class WatchdocPlugin(Star):
             changed_docs: 本次变化的文档列表，每项含 name/url/diff。
             persona_prompt: 会话人格的 system prompt。
             history: 推送会话最近的对话历史，非空时追加到 prompt 末尾。
+            decision_reason: 推送决策通过时的理由，作为总结重点的参考。
 
         Returns:
             总结文本。
         """
         return await summary.summarize(
-            self._get_provider(), target, changed_docs, persona_prompt, history
+            self._get_provider(),
+            target,
+            changed_docs,
+            persona_prompt,
+            history,
+            decision_reason,
         )
 
     def _get_provider(self):
@@ -1333,6 +1544,7 @@ class WatchdocPlugin(Star):
         deliveries: list[tuple[str, list[str]]],
         log_summary: str = "",
         max_history: int = 0,
+        decisions: list[dict] | None = None,
     ) -> None:
         """把本次变更存档到插件数据目录。
 
@@ -1343,6 +1555,7 @@ class WatchdocPlugin(Star):
             log_summary: 独立日志摘要（开启「生成独立日志摘要」时才有），
                 为空字符串表示未生成。
             max_history: 每个监控项保留的变更记录条数；0 表示使用内置默认上限。
+            decisions: 各组推送决策（含被拦截组），关闭决策时为 None。
         """
         storage.archive(
             self.history_dir,
@@ -1351,6 +1564,7 @@ class WatchdocPlugin(Star):
             deliveries,
             log_summary=log_summary,
             max_history=max_history,
+            decisions=decisions,
         )
 
     async def _format_list(self) -> str:

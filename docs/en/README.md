@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../../LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.1.1-green)](../../CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.2.0-green)](../../CHANGELOG.md)
 
 ---
 
@@ -124,6 +124,9 @@ After saving, `watchdoc:check` appears automatically on the dashboard's "Schedul
 | `summary_provider` | empty | Model for summarization; empty uses AstrBot's default chat model |
 | `enable_log_summary` | `false` | Standalone log summary: when on, an extra one-line summary is generated from the full diff and stored in the change archive; costs one more model call |
 | `log_summary_provider` | empty | Log summary model, e.g. a lighter model just for this; shown only when standalone log summary is on; empty uses the default model |
+| `decision_enabled` | `false` | Push decision: when on, a decision agent first judges whether each change is worth pushing before summarizing and pushing; withheld changes are still archived with the reason |
+| `decision_provider` | empty | Decision model, e.g. a lighter model just for decisions; shown only when push decision is on; empty uses the default model |
+| `decision_max_steps` | `8` | Decision agent max steps; shown only when push decision is on; if no decision is submitted by the limit, the change is pushed |
 | `max_history` | `50` | Change records kept per target (1–500); oldest are deleted beyond the limit |
 | `use_session_persona` | `true` | Generate summaries per push-session persona; sessions sharing a persona share one |
 | `livingmemory_top_k` | `0` | `0` = disable long-term memory reference (default); `>0` = recall the N most recent relevant memories from LivingMemory when summarizing; requires the plugin installed and enabled |

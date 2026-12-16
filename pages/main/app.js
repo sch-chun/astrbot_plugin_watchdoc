@@ -94,6 +94,12 @@ const UI = {
   "changelog.unnamed": "（未命名）",
   "changelog.summaryLog": "日志摘要",
   "changelog.summaryAI": "AI 总结",
+  "changelog.decisionPush": "已推送",
+  "changelog.decisionSkip": "已拦截",
+  "changelog.decisionReason": "决策理由：{reason}",
+  "changelog.decisionTitle": "推送决策",
+  "changelog.decisionFallback": "兜底",
+  "changelog.decisionNoSession": "（未配置推送会话）",
   "changelog.viewOrig": "前后原文",
   "changelog.before": "变更前",
   "changelog.after": "变更后",
@@ -1999,6 +2005,87 @@ function renderSummary(text, label) {
   return wrap;
 }
 
+// 推送决策：作为每条记录单独的折叠项，头栏显示整体结论（任一组推送即已推送），
+// 展开后逐组列出状态、会话与理由；交互与文档 diff 的展开一致（箭头旋转 + 高度过渡）。
+function renderDecision(decisions) {
+  const wrap = document.createElement("div");
+  wrap.className = "record-decision";
+  const pushed = decisions.some((d) => d.push);
+
+  const header = document.createElement("div");
+  header.className = "record-decision-head";
+  header.setAttribute("role", "button");
+  header.setAttribute("tabindex", "0");
+  header.setAttribute("aria-expanded", "false");
+  header.title = t("changelog.expandDoc");
+  const caret = document.createElement("span");
+  caret.className = "doc-caret";
+  caret.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.className = "record-decision-label";
+  label.textContent = t("changelog.decisionTitle");
+  const badge = document.createElement("span");
+  badge.className = "record-decision-badge " + (pushed ? "pushed" : "skipped");
+  badge.textContent = t(pushed ? "changelog.decisionPush" : "changelog.decisionSkip");
+  header.append(caret, label, badge);
+  wrap.appendChild(header);
+
+  const detail = document.createElement("div");
+  detail.className = "record-decision-detail";
+  const inner = document.createElement("div");
+  inner.className = "record-decision-detail-inner";
+  decisions.forEach((d) => {
+    const item = document.createElement("div");
+    item.className = "decision-item";
+
+    const head = document.createElement("div");
+    head.className = "decision-item-head";
+    const state = document.createElement("span");
+    state.className = "record-decision-badge " + (d.push ? "pushed" : "skipped");
+    state.textContent = t(d.push ? "changelog.decisionPush" : "changelog.decisionSkip");
+    head.appendChild(state);
+
+    const umos = Array.isArray(d.umos) ? d.umos.filter(Boolean) : [];
+    const umoText = document.createElement("span");
+    umoText.className = "decision-umos";
+    umoText.textContent = umos.length ? umos.join(", ") : t("changelog.decisionNoSession");
+    head.appendChild(umoText);
+
+    if (d.source === "fallback") {
+      const fallback = document.createElement("span");
+      fallback.className = "decision-source";
+      fallback.textContent = t("changelog.decisionFallback");
+      head.appendChild(fallback);
+    }
+    item.appendChild(head);
+
+    if (d.reason) {
+      const reason = document.createElement("div");
+      reason.className = "decision-reason";
+      reason.textContent = t("changelog.decisionReason", { reason: d.reason });
+      item.appendChild(reason);
+    }
+    inner.appendChild(item);
+  });
+  detail.appendChild(inner);
+  wrap.appendChild(detail);
+
+  let expanded = false;
+  const setExpanded = (v) => {
+    expanded = v;
+    wrap.classList.toggle("open", v);
+    header.setAttribute("aria-expanded", String(v));
+  };
+  header.addEventListener("click", () => setExpanded(!expanded));
+  header.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setExpanded(!expanded);
+    }
+  });
+  return wrap;
+}
+
 function renderRecord(r) {
   const card = document.createElement("article");
   card.className = "record-card";
@@ -2013,6 +2100,11 @@ function renderRecord(r) {
   time.textContent = r.time || "";
   head.append(target, time);
   card.appendChild(head);
+
+  const decisions = Array.isArray(r.decisions) ? r.decisions : [];
+  if (decisions.length) {
+    card.appendChild(renderDecision(decisions));
+  }
 
   // 优先日志摘要；无则回退普通推送总结。没有任一项则不渲染摘要块。
   const logText = r.log_summary || r.summary || "";
