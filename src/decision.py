@@ -21,7 +21,11 @@ from astrbot.api import FunctionTool, ToolSet
 from astrbot.api.star import Context
 from astrbot.core.platform.message_session import MessageSession
 
-from .constants import DECISION_TOOL_NAME, DOC_TOOL_NAMES
+from .constants import (
+    DECISION_TOOL_NAME,
+    DOC_TOOL_NAMES,
+    MAX_DECISION_REASON_CHARS,
+)
 from .summary import _build_background_event, task_instruction
 
 DECISION_SYSTEM_PROMPT = (
@@ -34,7 +38,7 @@ DECISION_SYSTEM_PROMPT = (
     "（网页搜索、本地文件读取等）做进一步查证。只做只读查证，"
     "不要调用任何会产生外部改动或发送消息的工具。\n"
     f"完成必要的查证并形成结论后，最后调用 {DECISION_TOOL_NAME} 提交决策："
-    "push 表示是否推送，reason 说明判断依据。"
+    f"push 表示是否推送，reason 用一两句话简要说明判断依据（上限 {MAX_DECISION_REASON_CHARS} 字符）。"
 )
 
 # 决策 Agent 只挂只读类全局工具。按工具名切词判定（保守策略）：
@@ -282,7 +286,10 @@ def decision_tool(handler) -> FunctionTool:
     """
     return FunctionTool(
         name=DECISION_TOOL_NAME,
-        description="完成查证后，作为最后一步调用，提交本次是否推送的最终决策。",
+        description=(
+            "完成查证后，作为最后一步调用，提交本次是否推送的最终决策。"
+            f"reason 请用一两句话简要说明判断依据（上限 {MAX_DECISION_REASON_CHARS} 字符）。"
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -292,7 +299,10 @@ def decision_tool(handler) -> FunctionTool:
                 },
                 "reason": {
                     "type": "string",
-                    "description": "做出该决策的理由，说明判断依据",
+                    "description": (
+                        "做出该决策的理由，用一两句话简要说明判断依据"
+                        f"（上限 {MAX_DECISION_REASON_CHARS} 字符，超出会被截断）"
+                    ),
                 },
             },
             "required": ["push", "reason"],
@@ -335,7 +345,9 @@ def build_decision_prompt(
         f"{DOC_TOOL_NAMES[0]} 按 doc / start_line / line_count 读取指定文档的指定行区间，"
         f"或用 {DOC_TOOL_NAMES[1]} 在指定文档中搜索关键词。\n"
         f"可用文档：{doc_list}\n\n"
-        f"形成判断后，最后一步调用 {DECISION_TOOL_NAME}(push, reason) 提交决策。"
+        f"形成判断后，最后一步调用 {DECISION_TOOL_NAME}(push, reason) 提交决策；"
+        "reason 用一两句话简要说明判断依据"
+        f"（上限 {MAX_DECISION_REASON_CHARS} 字符）。"
     )
     return prompt
 
