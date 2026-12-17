@@ -43,7 +43,7 @@
     },
     "decision_max_steps": {
       "description": "Decision agent max steps",
-      "hint": "Maximum number of steps the decision agent may take while verifying (each step is one model inference plus its tool calls), default 8. If no decision is submitted by the limit, the change is pushed by default."
+      "hint": "Maximum number of steps the decision agent may take while verifying, default 8. If no decision is submitted by the limit, the change is pushed by default."
     },
     "max_history": {
       "description": "Change records kept per target",
