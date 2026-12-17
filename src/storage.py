@@ -202,7 +202,8 @@ def archive(
             {
                 "umos": [str(u) for u in (item.get("umos") or [])],
                 "push": bool(item.get("push")),
-                "reason": str(item.get("reason") or ""),
+                # 压成单行：防止多行理由破坏 .md 决策段落的逐行解析
+                "reason": " ".join(str(item.get("reason") or "").split()),
                 "source": str(item.get("source") or "model"),
             }
         )

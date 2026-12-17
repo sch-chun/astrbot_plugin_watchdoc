@@ -43,7 +43,7 @@
     },
     "decision_max_steps": {
       "description": "Decision agent max steps",
-      "hint": "Maximum tool-call rounds the decision agent may use while verifying, default 8. If no decision is submitted by the limit, the change is pushed by default."
+      "hint": "Maximum number of tool calls the decision agent may make while verifying, default 8. If no decision is submitted by the limit, the change is pushed by default."
     },
     "max_history": {
       "description": "Change records kept per target",

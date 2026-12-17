@@ -20,6 +20,7 @@ import hashlib
 import html
 import mimetypes
 import time
+import uuid
 from pathlib import Path
 
 from astrbot.api import AstrBotConfig, ToolSet, logger
@@ -37,6 +38,7 @@ from .src.constants import (
     DEFAULT_CRON,
     DEFAULT_DECISION_STEPS,
     DEFAULT_HISTORY_ROUNDS,
+    MAX_DECISION_REASON_CHARS,
     PLUGIN_NAME,
     TARGETS_KEY,
     TOOL_READ_DEFAULT_LINES,
@@ -645,9 +647,9 @@ class WatchdocPlugin(Star):
             "reason": "未产出决策，默认推送",
             "source": "fallback",
         }
-        tid = str(target.get("id") or target.get("name") or "")
-        # 用合法的合成 UMO 绑定运行数据，与总结路径的会话键彻底隔离
-        umo = f"watchdoc:OtherMessage:{safe_name(tid) or 'target'}"
+        # 用带随机串的合法合成 UMO 绑定运行数据：与总结路径的会话键彻底隔离，
+        # 也避免多个无 id 监控项撞到同一个键
+        umo = f"watchdoc:OtherMessage:{uuid.uuid4().hex}"
         provider_id = str(self.config.get("decision_provider") or "")
         if not provider_id:
             provider_id = self._default_provider_id()
@@ -726,6 +728,8 @@ class WatchdocPlugin(Star):
         reason_text = " ".join(str(reason or "").split())
         if not reason_text:
             return "参数 reason 不能为空，请补充判断依据后重新调用。"
+        # 限长：防止模型生成超长理由撑爆存档、索引与总结 prompt
+        reason_text = reason_text[:MAX_DECISION_REASON_CHARS]
         # 重复调用取最后一次，允许模型修正判断
         run["decision"] = {"push": push, "reason": reason_text}
         return "决策已记录。"
