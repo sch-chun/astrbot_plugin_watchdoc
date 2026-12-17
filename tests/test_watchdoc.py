@@ -3417,8 +3417,13 @@ def test_decision_prompt_order_and_neutral_wording():
     for wording in ("现在调用", "立即调用", "马上调用", "步数", "时间有限"):
         assert wording not in prompt
         assert wording not in decision.DECISION_SYSTEM_PROMPT
-    # system 固定文本里也要求最后调用 decide
+    # system 固定文本里也要求最后调用 decide，并提醒 reason 简明（同步 512 字符上限）
     assert decision.DECISION_TOOL_NAME in decision.DECISION_SYSTEM_PROMPT
+    assert "512" in decision.DECISION_SYSTEM_PROMPT
+    assert "512" in prompt
+    tool = decision.decision_tool(lambda *a, **k: None)
+    assert "512" in tool.parameters["properties"]["reason"]["description"]
+    assert "512" in tool.description
 
 
 def test_decision_reason_block_is_bounded_and_fenced():
