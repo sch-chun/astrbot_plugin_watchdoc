@@ -37,9 +37,10 @@ DECISION_SYSTEM_PROMPT = (
     "push 表示是否推送，reason 说明判断依据。"
 )
 
-# 决策 Agent 只挂只读类全局工具。按工具名切词判定：
+# 决策 Agent 只挂只读类全局工具。按工具名切词判定（保守策略）：
 # - 命中写操作 / 有副作用的关键词一律排除；
-# - 其余必须命中只读关键词才放行（未知工具默认不挂，宁可少查不可误写）。
+# - 其余 token 必须全部落在「只读动作词」或「中性修饰词」里，且至少含一个只读动作词；
+#   未知 token 一律拒绝，宁可少查不可误写。
 _READONLY_DENY_TOKENS = frozenset(
     {
         "write",
@@ -57,6 +58,8 @@ _READONLY_DENY_TOKENS = frozenset(
         "shell",
         "python",
         "exec",
+        "execute",
+        "eval",
         "terminal",
         "click",
         "keyboard",
@@ -72,6 +75,69 @@ _READONLY_DENY_TOKENS = frozenset(
         "post",
         "set",
         "run",
+        "publish",
+        "apply",
+        "modify",
+        "patch",
+        "submit",
+        "commit",
+        "deploy",
+        "generate",
+        "move",
+        "copy",
+        "rename",
+        "clear",
+        "revoke",
+        "trigger",
+        "invoke",
+        "replace",
+        "merge",
+        "push",
+        "enable",
+        "disable",
+        "register",
+        "subscribe",
+        "notify",
+        "broadcast",
+        "emit",
+        "overwrite",
+        "purge",
+        "sync",
+        "migrate",
+        "import",
+        "export",
+        "upgrade",
+        "toggle",
+        "mark",
+        "store",
+        "record",
+        "add",
+        "insert",
+        "append",
+        "start",
+        "stop",
+        "restart",
+        "kill",
+        "close",
+        "reset",
+        "restore",
+        "change",
+        "alter",
+        "assign",
+        "attach",
+        "bind",
+        "call",
+        "compile",
+        "build",
+        "open",
+        "drop",
+        "truncate",
+        "wipe",
+        "flush",
+        "persist",
+        "schedule",
+        "launch",
+        "dispatch",
     }
 )
 _READONLY_ALLOW_TOKENS = frozenset(
@@ -92,6 +158,87 @@ _READONLY_ALLOW_TOKENS = frozenset(
         "info",
         "status",
         "describe",
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "stat",
+        "find",
+        "glob",
+        "inspect",
+        "count",
+    }
+)
+# 中性修饰词：只限定对象 / 来源 / 载体，本身不代表动作
+_READONLY_NEUTRAL_TOKENS = frozenset(
+    {
+        "web",
+        "page",
+        "pages",
+        "site",
+        "sites",
+        "url",
+        "urls",
+        "http",
+        "https",
+        "link",
+        "links",
+        "file",
+        "files",
+        "local",
+        "dir",
+        "directory",
+        "path",
+        "paths",
+        "api",
+        "mcp",
+        "tool",
+        "tools",
+        "text",
+        "content",
+        "contents",
+        "doc",
+        "docs",
+        "document",
+        "documents",
+        "remote",
+        "memory",
+        "memories",
+        "knowledge",
+        "kb",
+        "note",
+        "notes",
+        "message",
+        "messages",
+        "group",
+        "id",
+        "ids",
+        "name",
+        "names",
+        "meta",
+        "metadata",
+        "index",
+        "tree",
+        "range",
+        "line",
+        "lines",
+        "context",
+        "related",
+        "astrbot",
+        # 内置网页搜索工具的提供方后缀
+        "serpapi",
+        "tavily",
+        "bocha",
+        "brave",
+        "firecrawl",
+        "exa",
+        "anysearch",
+        "deepseek",
+        "baidu",
+        "bing",
+        "google",
+        "duckduckgo",
+        "searxng",
     }
 )
 
@@ -106,6 +253,11 @@ def is_readonly_tool_name(name: str) -> bool:
     if not tokens:
         return False
     if any(tok in _READONLY_DENY_TOKENS for tok in tokens):
+        return False
+    if not all(
+        tok in _READONLY_ALLOW_TOKENS or tok in _READONLY_NEUTRAL_TOKENS
+        for tok in tokens
+    ):
         return False
     return any(tok in _READONLY_ALLOW_TOKENS for tok in tokens)
 
