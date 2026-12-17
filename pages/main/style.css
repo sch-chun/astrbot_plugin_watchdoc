@@ -1181,6 +1181,123 @@ html:lang(ru) .tab {
   font-size: 12px;
 }
 
+/* 推送决策：每条记录单独的折叠项，头栏展示整体结论、展开后逐组列出详情 */
+.record-decision {
+  margin-top: 6px;
+}
+
+.record-decision-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.record-decision-head:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.record-decision-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.record-decision-label {
+  font-weight: 500;
+}
+
+.record-decision.open .doc-caret {
+  transform: rotate(90deg);
+  border-left-color: var(--accent);
+}
+
+.record-decision-detail {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.22s ease, opacity 0.22s ease;
+}
+
+.record-decision.open .record-decision-detail {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.record-decision-detail-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.record-decision.open .record-decision-detail-inner {
+  margin-top: 6px;
+}
+
+.record-decision-badge {
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.7;
+}
+
+.record-decision-badge.pushed {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.record-decision-badge.skipped {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 15%, transparent);
+}
+
+.decision-item {
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.decision-item:last-child {
+  margin-bottom: 0;
+}
+
+.decision-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.decision-umos {
+  color: var(--muted);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.decision-source {
+  padding: 0 6px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.decision-reason {
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
 .record-summary {
   margin: 8px 0 0;
   line-height: 1.6;
@@ -1486,6 +1603,7 @@ html:lang(ru) .tab {
 
 @media (prefers-reduced-motion: reduce) {
   .record-doc-detail,
+  .record-decision-detail,
   .doc-caret {
     transition: none;
   }

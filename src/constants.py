@@ -47,6 +47,11 @@ TOOL_READ_MAX_LINES = 500
 TOOL_SEARCH_CONTEXT_LINES = 8
 TOOL_SEARCH_MAX_HITS = 5
 DOC_TOOL_NAMES = ("watchdoc_read_document", "watchdoc_search_document")
+# 决策 Agent 用来提交最终决策的工具名与默认步数上限
+DECISION_TOOL_NAME = "watchdoc_decide"
+DEFAULT_DECISION_STEPS = 8
+# 决策理由的长度上限（字符）：同时限制存档体积与注入总结 prompt 的不可信文本长度
+MAX_DECISION_REASON_CHARS = 512
 
 # 常见文档站的正文容器候选，按语义化优先排列
 SELECTOR_CANDIDATES = (

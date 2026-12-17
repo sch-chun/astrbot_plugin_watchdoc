@@ -50,6 +50,28 @@
         "condition": {"enable_log_summary": true},
         "hint": "留空则使用 AstrBot 的默认对话模型；也可指定一个更轻量的模型专门出日志摘要"
     },
+    "decision_enabled": {
+        "description": "推送决策",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后，每次检测到文档变化先由决策 Agent 判断本次变更是否值得推送给用户，再决定是否生成总结并推送；不推送时仍会在变更记录里留档并写明理由。决策 Agent 可查阅变更前后原文，并可使用已启用的只读工具（网页搜索、本地文件读取等）查证。关闭时保持原行为"
+    },
+    "decision_provider": {
+        "description": "决策用模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "condition": {"decision_enabled": true},
+        "hint": "留空则使用 AstrBot 的默认对话模型；也可指定一个更轻量的模型专门做推送决策"
+    },
+    "decision_max_steps": {
+        "description": "决策 Agent 最大步数",
+        "type": "int",
+        "default": 8,
+        "min": 1,
+        "condition": {"decision_enabled": true},
+        "hint": "决策 Agent 查证时最多进行的步数，默认 8。达到上限仍未提交决策时按推送处理"
+    },
     "max_history": {
         "description": "变更记录保留条数",
         "type": "int",
