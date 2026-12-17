@@ -43,7 +43,7 @@
     },
     "decision_max_steps": {
       "description": "决策 Agent 最大步数",
-      "hint": "决策 Agent 查证时最多进行的步数（每步为一轮模型推理及其工具调用），默认 8。达到上限仍未提交决策时按推送处理"
+      "hint": "决策 Agent 查证时最多进行的步数，默认 8。达到上限仍未提交决策时按推送处理"
     },
     "max_history": {
       "description": "变更记录保留条数",
