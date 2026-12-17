@@ -132,7 +132,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 | `log_summary_provider` | 留空 | 日志摘要模型，指定更轻量模型专门出摘要；仅在开启独立日志摘要时显示，留空用默认模型 |
 | `decision_enabled` | `false` | 推送决策：开启后每次检测到变化先由决策 Agent 判断是否值得推送，再决定是否总结并推送；被拦截的变更仍存档并写明理由 |
 | `decision_provider` | 留空 | 决策用模型，可指定更轻量模型专门做判断；仅在开启推送决策时显示，留空用默认模型 |
-| `decision_max_steps` | `8` | 决策 Agent 最大轮次；仅在开启推送决策时显示；达到上限仍未提交决策时按推送处理 |
+| `decision_max_steps` | `8` | 决策 Agent 最大步数；仅在开启推送决策时显示；达到上限仍未提交决策时按推送处理 |
 | `max_history` | `50` | 每个监控项保留的变更记录条数（1–500），超出删最旧 |
 | `use_session_persona` | `true` | 按推送会话的人格生成总结；人格相同的会话共用一份 |
 | `livingmemory_top_k` | `0` | `0`=关闭长期记忆参考（默认）；`>0`=总结时从 LivingMemory 召回最近 N 条相关记忆，需已安装并启用该插件 |
@@ -174,7 +174,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 ## 开发
 
 ```bash
-pytest -q            # 287 条用例，全部离线，不依赖网络
+pytest -q            # 289 条用例，全部离线，不依赖网络
 ruff format . && ruff check .
 ```
 

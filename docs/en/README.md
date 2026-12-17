@@ -38,8 +38,10 @@ Scheduled tick
   │     └─ Same → return immediately (zero LLM calls)
   │
   └─ Changed → generate a unified diff
-        ├─ Group by push-session persona (same persona shares one summary)
-        ├─ Call the LLM for a summary (single call, or an Agent loop that can read the originals)
+        ├─ (Optional) Decision Agent judges whether the change is worth pushing (once per target, instruction + diff only, no history/memory): it can read the originals, use enabled read-only tools for verification, and submits via watchdoc_decide
+        │     └─ Not pushed → archive with reason, then stop (no context read, no summary, no push)
+        ├─ Group by push-session persona (same persona shares one summary), assembling each group's context (LivingMemory + session history)
+        ├─ Call the LLM for a summary (single call, or an Agent loop that can read the originals; the decision reason is passed as a reference)
         ├─ Push to configured sessions once they are idle, appending to session history
         ├─ (Optional) Append a meme per meme_manager settings
         └─ Archive under the plugin data directory
