@@ -142,6 +142,21 @@ _READONLY_DENY_TOKENS = frozenset(
         "schedule",
         "launch",
         "dispatch",
+        # 凭证 / 环境类读取：避免决策 Agent 读到本机敏感信息
+        "key",
+        "keys",
+        "apikey",
+        "env",
+        "envs",
+        "secret",
+        "secrets",
+        "token",
+        "tokens",
+        "credential",
+        "credentials",
+        "password",
+        "passwords",
+        "private",
     }
 )
 _READONLY_ALLOW_TOKENS = frozenset(
@@ -228,6 +243,25 @@ _READONLY_NEUTRAL_TOKENS = frozenset(
         "lines",
         "context",
         "related",
+        "livingmemory",
+        "browser",
+        "browsers",
+        "webpage",
+        "webpages",
+        "wikipedia",
+        "image",
+        "images",
+        "img",
+        "entries",
+        "entry",
+        "papers",
+        "paper",
+        "articles",
+        "article",
+        "pubmed",
+        "arxiv",
+        "pdf",
+        "pdfs",
         "astrbot",
         # 内置网页搜索工具的提供方后缀
         "serpapi",
@@ -247,8 +281,39 @@ _READONLY_NEUTRAL_TOKENS = frozenset(
 )
 
 
+_MCP_PREFIX = "mcp__"
+
+
 def _tool_tokens(name: str) -> list[str]:
     return [tok for tok in re.split(r"[^a-z0-9]+", str(name).lower()) if tok]
+
+
+def _is_hash_suffix(tok: str) -> bool:
+    """AstrBot 对超长 / 含特殊字符的 MCP 工具名会追加 12 位十六进制短哈希。"""
+    return len(tok) == 12 and all(c in "0123456789abcdef" for c in tok)
+
+
+def _judge_tokens(name: str) -> list[str]:
+    """取用于词表判定的 token 列表。
+
+    AstrBot 的 MCP 工具名格式为 ``mcp__<server_namespace>__<tool>``：
+    服务名段是任意的（如 PubMed、ArXiv），视为中性不参与判定；只判断工具名段，
+    并忽略工具名中重复出现的服务名 token 与哈希后缀。
+    """
+    raw = str(name).lower()
+    tokens = _tool_tokens(raw)
+    if not raw.startswith(_MCP_PREFIX):
+        return tokens
+    parts = raw.split("__")
+    if len(parts) < 3 or not parts[1]:
+        return tokens
+    provider_tokens = set(_tool_tokens(parts[1]))
+    tool_tokens = _tool_tokens("__".join(parts[2:]))
+    return [
+        tok
+        for tok in tool_tokens
+        if tok not in provider_tokens and not _is_hash_suffix(tok)
+    ]
 
 
 def is_readonly_tool_name(name: str) -> bool:
@@ -256,14 +321,18 @@ def is_readonly_tool_name(name: str) -> bool:
     tokens = _tool_tokens(name)
     if not tokens:
         return False
+    # deny 对全名生效（含 MCP 服务名段），命中即拒绝
     if any(tok in _READONLY_DENY_TOKENS for tok in tokens):
         return False
-    if not all(
-        tok in _READONLY_ALLOW_TOKENS or tok in _READONLY_NEUTRAL_TOKENS
-        for tok in tokens
-    ):
+    judge = _judge_tokens(name)
+    if not judge:
         return False
-    return any(tok in _READONLY_ALLOW_TOKENS for tok in tokens)
+    if not any(tok in _READONLY_ALLOW_TOKENS for tok in judge):
+        return False
+    return all(
+        tok in _READONLY_ALLOW_TOKENS or tok in _READONLY_NEUTRAL_TOKENS
+        for tok in judge
+    )
 
 
 def filter_readonly_tools(tools: ToolSet) -> ToolSet:

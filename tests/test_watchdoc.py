@@ -3385,6 +3385,21 @@ def test_readonly_tool_filter_keeps_reads_and_blocks_writes():
         "get_group_message_history",
         "read_local_file",
         "ls",
+        # 常见只读工具名（Review 误杀回归）
+        "livingmemory_search",
+        "browser_fetch",
+        "webpage_fetch",
+        "wikipedia_query",
+        "view_image",
+        "list_dir_entries",
+        "search_papers",
+        # MCP 工具：只判断工具名段，服务名段视为中性
+        "mcp__PubMed__pubmed_search_articles",
+        "mcp__ArXiv__search_papers",
+        "mcp__filesystem__read_file",
+        "mcp__filesystem__list_directory",
+        # 超长 MCP 工具名带 12 位哈希后缀仍可判定
+        "mcp__demo__read_doc_a1b2c3d4e5f6",
     ):
         assert decision.is_readonly_tool_name(name), name
     for name in (
@@ -3401,6 +3416,16 @@ def test_readonly_tool_filter_keeps_reads_and_blocks_writes():
         "read_and_apply_config",
         "query_database",
         "sql_query",
+        # 凭证 / 环境读取保持拒绝
+        "get_api_key",
+        "read_env",
+        "env_get",
+        "read_config",
+        # MCP 写工具同样被拒（含服务名段命中 deny 的情况）
+        "mcp__demo__search_and_publish",
+        "mcp__demo__read_and_apply_config",
+        "mcp__demo__sql_query",
+        "mcp__delete_bot__search_articles",
     ):
         assert not decision.is_readonly_tool_name(name), name
 
