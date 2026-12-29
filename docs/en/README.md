@@ -5,10 +5,10 @@
 > **Keep an eye on the external docs you depend on — and hear exactly what changed.**  
 > Scheduled fetch → body extraction → diff generation → AI summary → push to sessions. Zero token spend when nothing changes.
 
-[![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
+[![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.4-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../../LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.2.0-green)](../../CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.3.0-green)](../../CHANGELOG.md)
 
 ---
 
@@ -63,7 +63,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 
 Dependencies (`beautifulsoup4` / `lxml` / `markitdown-no-magika`) are installed automatically by AstrBot from `requirements.txt`.
 
-> Requires **AstrBot 4.30.0 or later**; the legacy `cron.events` compatibility layer was removed in 1.0.0.
+> Requires **AstrBot 4.30.4 or later**; the legacy `cron.events` compatibility layer was removed in 1.0.0.
 
 ---
 
@@ -136,7 +136,7 @@ After saving, `watchdoc:check` appears automatically on the dashboard's "Schedul
 | `history_rounds` | `0` | Conversation history rounds referenced: `0` = off (one summary per persona); `-1` = unlimited (all conversation); `>0` = latest N rounds (about one user + one assistant per round, i.e. the latest 2N messages), appended to the prompt to hit cache prefixes more often |
 | `ignore_patterns` | `[]` | Global ignore rules (regular expressions; matching content is removed during normalization) |
 | `proxy_url` | empty | Proxy address (http(s), e.g. `http://127.0.0.1:7890`); empty = direct connection; falls back to direct when the proxy is unavailable |
-| `send_meme` | `false` | After summarizing, send an extra meme per meme_manager settings (requires meme_manager installed and enabled with its picker on); whether it is actually sent also depends on its send probability and pick result; if meme_manager has "send memes only via tools" enabled, this switch has no effect |
+| `send_meme` | `false` | After summarizing, send an extra meme per meme_manager settings (requires meme_manager >= 5.6.0 installed and enabled with its picker on); whether it is actually sent also depends on its send probability and pick result; if meme_manager has "send memes only via tools" enabled, this switch has no effect |
 | `page_background` | empty | Config page background image (png/jpg/jpeg/webp, single image) |
 | `page_background_opacity` | `0.2` | Background image opacity (0–1), only applies with a background image |
 | `page_background_blur` | `0` | Background image blur radius (pixels), only applies with a background image |

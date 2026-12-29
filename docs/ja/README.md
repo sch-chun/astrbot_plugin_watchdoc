@@ -5,10 +5,10 @@
 > **依存している外部ドキュメントを監視し、変わったら何が変わったのかを知らせます。**  
 > 定期取得 → 本文抽出 → diff 生成 → AI 要約 → セッションへ送信。変更がなければトークン消費ゼロ。
 
-[![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
+[![AstrBot](https://img.shields.io/badge/AstrBot-%E2%89%A54.30.4-blueviolet)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../../LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-v1.2.0-green)](../../CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.3.0-green)](../../CHANGELOG.md)
 
 ---
 
@@ -63,7 +63,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 
 依存関係（`beautifulsoup4` / `lxml` / `markitdown-no-magika`）は `requirements.txt` に従って AstrBot が自動インストールします。
 
-> **AstrBot 4.30.0 以上**が必要です。1.0.0 以降、旧版の `cron.events` 互換レイヤーは削除されました。
+> **AstrBot 4.30.4 以上**が必要です。1.0.0 以降、旧版の `cron.events` 互換レイヤーは削除されました。
 
 ---
 
@@ -136,7 +136,7 @@ https://github.com/sch-chun/astrbot_plugin_watchdoc
 | `history_rounds` | `0` | 参照する会話履歴のターン数：`0`=オフ（人格ごとに 1 つを共有）；`-1`=無制限（全会話）；`>0`=直近 N ターン（各ターン約 user 1 件 + assistant 1 件、つまり直近 2N 件）をプロンプト末尾に付け、キャッシュプレフィックスの命中率を上げる |
 | `ignore_patterns` | `[]` | グローバル無視ルール（正規表現、正規化段階で一致内容をテキストから削除） |
 | `proxy_url` | 空欄 | プロキシアドレス（http(s)、例 `http://127.0.0.1:7890`）；空欄なら直結、プロキシ利用不可時は自動的に直結へフォールバック |
-| `send_meme` | `false` | 要約後に meme_manager の設定に従ってスタンプを 1 枚追加送信（meme_manager のインストール・有効化と選図機能の有効化が必要）；実際に送信されるかは送信確率と選択結果にも依存；meme_manager で「ツール経由でのみスタンプを送信」が有効ならこのスイッチは無効 |
+| `send_meme` | `false` | 要約後に meme_manager の設定に従ってスタンプを 1 枚追加送信（meme_manager ≥5.6.0 のインストール・有効化と選図機能の有効化が必要）；実際に送信されるかは送信確率と選択結果にも依存；meme_manager で「ツール経由でのみスタンプを送信」が有効ならこのスイッチは無効 |
 | `page_background` | 空欄 | 設定ページの背景画像（png/jpg/jpeg/webp、1 枚） |
 | `page_background_opacity` | `0.2` | 背景画像の不透明度（0–1）、背景画像設定時のみ有効 |
 | `page_background_blur` | `0` | 背景画像のぼかし半径（ピクセル）、背景画像設定時のみ有効 |

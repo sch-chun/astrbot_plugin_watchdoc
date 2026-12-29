@@ -87,7 +87,7 @@
     },
     "send_meme": {
       "description": "Send a meme after summarizing",
-      "hint": "When on, each time Watchdoc pushes a doc-change summary it also sends a meme according to meme_manager's settings (meme_manager must be installed and enabled, with its meme-picking feature on). Note: a meme is not guaranteed every time — whether one is actually sent also depends on meme_manager's send probability and pick result; if meme_manager has 'send memes only via tools' enabled, this switch has no effect."
+      "hint": "When on, each time Watchdoc pushes a doc-change summary it sends an extra meme through the meme-send plugin service according to meme_manager's settings (meme_manager >= 5.6.0 must be installed and enabled, with its meme-picking feature on). Note: a meme is not guaranteed every time — whether one is actually sent also depends on meme_manager's send probability and pick result; if meme_manager has 'send memes only via tools' enabled, this switch has no effect."
     }
   },
   "views": {
