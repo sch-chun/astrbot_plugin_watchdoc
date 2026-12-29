@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [1.3.0] - 2026-12-29
+
+### Added
+
+- **Meme Manager 插件服务接入**：`send_meme` 改为调用 Meme Manager 5.6.0+ 提供的 `anka/meme_manager:meme-send` 插件服务（`send_meme` 方法），不再构造合成事件、导入 meme_manager 私有模块或读取其内部后端；选包、会话 / 人格解析、选图器、概率门控、数量上限和「仅通过工具发送表情」统一由 Meme Manager 处理。服务未安装、不可用、跳过或失败时降级跳过，不阻断推送；部分发送成功时按已发送处理，不重复发送。
+
+### Changed
+
+- **最低 AstrBot 版本提升至 4.30.4**：依赖插件间服务 `ctx.service`；CI、四语 README、配置 hint 同步更新，并注明 `send_meme` 需要 meme_manager ≥5.6.0。
+- **`docs/meme_attachment_plan.md`** 标注为初版私接方案的历史设计记录。
+
+### Fixed
+
+- **短摘要仍显示展开按钮**：`.summary-toggle` 的 `display: inline-block` 覆盖了浏览器原生 `[hidden] { display: none }`，导致未超过 4 行的摘要也露出无用的「展开」按钮；补充 `.summary-toggle[hidden] { display: none; }`。
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

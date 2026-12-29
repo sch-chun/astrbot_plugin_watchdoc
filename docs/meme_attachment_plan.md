@@ -1,6 +1,8 @@
 # Watchdoc 总结后发送表情包 — 设计文档
 
-- 状态：**已实现，待用户验收**（代码完成、单测通过，尚未提交 / 推送）
+> **2026-12-24 更新**：MemeBridge 已改为调用 `anka/meme_manager:meme-send` 插件服务（需要 AstrBot ≥4.30.4、meme_manager ≥5.6.0），不再构造合成事件或访问私有方法；以下为初版私接方案的历史设计记录。
+
+- 状态：**已废弃（历史设计记录）**，当前实现见顶部更新说明
 - 日期：2026-11-12（v2：吸收评审修订，行号按当前工作树核实）
 - 目标插件：`astrbot_plugin_watchdoc`（v1.0.0）
 - 协作插件：`astrbot_plugin_meme_manager`（已克隆至 `data/plugins/astrbot_plugin_meme_manager`，commit `709a3ef`）
