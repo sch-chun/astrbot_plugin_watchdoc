@@ -165,6 +165,14 @@ async def test_unexpected_result_shape_returns_false():
     assert await b2.send_meme(summary_text="摘要", umo="bot:GroupMessage:1") is False
 
 
+@pytest.mark.parametrize("value", [True, False])
+async def test_bool_sent_is_not_counted_as_sent(value):
+    b, _registry, _service = make_bridge(
+        result={"status": "sent", "reason": "", "paths": [], "sent": value}
+    )
+    assert await b.send_meme(summary_text="摘要", umo="bot:GroupMessage:1") is False
+
+
 # ---------------------------------------------------------------------------
 # 降级：缺少注册表 / 服务不可用 / 调用异常
 # ---------------------------------------------------------------------------

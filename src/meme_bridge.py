@@ -129,10 +129,14 @@ class MemeBridge:
 
         status = str(result.get("status") or "")
         reason = str(result.get("reason") or "")
-        try:
-            sent = int(result.get("sent") or 0)
-        except (TypeError, ValueError):
+        raw_sent = result.get("sent")
+        if isinstance(raw_sent, bool):
             sent = 0
+        else:
+            try:
+                sent = int(raw_sent or 0)
+            except (TypeError, ValueError):
+                sent = 0
 
         if sent > 0:
             # 部分发送失败时 sent 仍可能为正数；只要已发出图片就不再重试。
