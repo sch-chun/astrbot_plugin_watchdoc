@@ -1346,6 +1346,11 @@ html:lang(ru) .tab {
   cursor: pointer;
 }
 
+/* 显式 display 会覆盖浏览器默认的 [hidden]{display:none}，不补这条会导致短摘要也露出按钮 */
+.summary-toggle[hidden] {
+  display: none;
+}
+
 .summary-toggle:hover {
   color: var(--accent);
   border-color: var(--accent);
