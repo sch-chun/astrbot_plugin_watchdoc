@@ -18,6 +18,7 @@ from markitdown_no_magika import MarkItDown, StreamInfo
 from .constants import (
     DEFAULT_UA,
     FETCH_CHUNK_BYTES,
+    FETCH_RETRY_DELAY_SECONDS,
     MAX_HTML_BYTES,
     MIN_TEXT_LEN,
     SELECTOR_CANDIDATES,
@@ -39,8 +40,30 @@ _PROXY_FALLBACK_ERRORS = (
 )
 
 
-async def fetch_html(url: str, proxy: str | None = None) -> str:
-    """抓取页面 HTML，支持代理并在代理不可用时回退直连。
+def is_retryable_fetch_error(exc: BaseException) -> bool:
+    """判断抓取异常是否属于值得重试的临时错误。
+
+    - 连接 / 超时 / 其他网络层 ``ClientError``：可重试
+    - HTTP 408 / 429 / 5xx：可重试；其余 4xx 与 ``InvalidURL``：不可重试
+    - 响应体超过上限 ``PageTooLargeError``：不可重试（重试只会再读一次超大响应）
+    """
+    if isinstance(exc, (PageTooLargeError, aiohttp.InvalidURL)):
+        return False
+    if isinstance(exc, aiohttp.ClientResponseError):
+        return exc.status in (408, 429) or exc.status >= 500
+    return isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError))
+
+
+async def _sleep_before_retry() -> None:
+    await asyncio.sleep(FETCH_RETRY_DELAY_SECONDS)
+
+
+async def fetch_html(url: str, proxy: str | None = None, *, retries: int = 0) -> str:
+    """抓取页面 HTML，支持代理回退与临时失败重试。
+
+    ``retries`` 是首次请求失败后的额外重试次数（默认 0，由调用方按配置传入）。
+    只对 ``is_retryable_fetch_error`` 认定的临时错误重试；重试耗尽后抛出最后一次
+    异常，由调用方按原有逻辑让整个监控项本轮检查失败（不隔离单个文档）。
 
     配置了 ``proxy`` 时优先走该代理；若代理连接失败、超时或地址非法
     （连接层错误 / ``InvalidURL``），自动回退到真正直连（绕过任何代理），
@@ -58,16 +81,35 @@ async def fetch_html(url: str, proxy: str | None = None) -> str:
         url: 目标地址。
         proxy: 代理地址（如 ``http://127.0.0.1:7890``）。为空 / None 时直连；
             漏写 scheme（如 ``127.0.0.1:7890``）会自动补全 ``http://``。
+        retries: 失败后的额外重试次数，负数按 0 处理。
 
     Returns:
         页面 HTML 文本。
 
     Raises:
-        aiohttp.ClientResponseError: 目标站点返回 4xx/5xx（不回退）。
+        aiohttp.ClientResponseError: 目标站点返回不可重试的 4xx，或重试耗尽。
         PageTooLargeError: 响应体超过上限。
         aiohttp.ClientConnectionError / aiohttp.InvalidURL / asyncio.TimeoutError:
-            直连也失败时抛出。
+            直连也失败且重试耗尽 / 不可重试时抛出。
     """
+    retries = max(0, int(retries))
+    for attempt in range(retries + 1):
+        try:
+            return await _fetch_html_once(url, proxy)
+        except Exception as exc:
+            if attempt >= retries or not is_retryable_fetch_error(exc):
+                raise
+            logger.warning(
+                f"[watchdoc] 抓取失败（{type(exc).__name__}: {exc}），"
+                f"{FETCH_RETRY_DELAY_SECONDS:g} 秒后重试"
+                f"（{attempt + 1}/{retries}）：{url}"
+            )
+            await _sleep_before_retry()
+    raise AssertionError("unreachable")
+
+
+async def _fetch_html_once(url: str, proxy: str | None = None) -> str:
+    """单次抓取：配置了代理时优先走代理，代理连接层失败则回退直连一次。"""
     if proxy:
         proxy = proxy.strip()
         if "://" not in proxy:

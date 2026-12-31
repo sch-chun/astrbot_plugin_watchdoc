@@ -73,6 +73,10 @@
       "description": "Proxy address",
       "hint": "Proxy used when fetching pages (http(s)), e.g. http://127.0.0.1:7890; host:port alone (e.g. 127.0.0.1:7890) also works and http:// is added automatically. Leave empty to use the system http_proxy/https_proxy, otherwise direct; falls back to direct automatically when the proxy is unavailable."
     },
+    "fetch_retries": {
+      "description": "Fetch retries",
+      "hint": "Extra retry attempts after a single document fetch fails, default 1 (up to 2 requests); only transient errors such as connection errors, timeouts, and HTTP 408/429/5xx are retried; 4xx or oversized responses fail immediately; when retries are exhausted the whole monitor item fails for this round (remaining documents in the same item are skipped together)."
+    },
     "page_background": {
       "description": "Config page background image",
       "hint": "Set a background image for the Watchdoc config page; leave empty to show none. Single image only; keep it to a few MB, as large images slow down page load."

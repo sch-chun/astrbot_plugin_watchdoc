@@ -3880,3 +3880,84 @@ def test_parse_record_md_roundtrips_decisions(tmp_path):
             "source": "model",
         }
     ]
+
+
+# ---------------------------------------------------------------------------
+# 抓取重试配置（fetch_retries）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({}, 1),
+        ({"fetch_retries": 0}, 0),
+        ({"fetch_retries": 3}, 3),
+        ({"fetch_retries": 99}, 5),
+        ({"fetch_retries": -2}, 0),
+        ({"fetch_retries": True}, 1),
+        ({"fetch_retries": "bad"}, 1),
+        ({"fetch_retries": "2"}, 2),
+    ],
+)
+def test_fetch_retries_config(monkeypatch, tmp_path, config, expected):
+    plugin, _ = make_plugin(monkeypatch, tmp_path, config)
+    assert plugin._fetch_retries() == expected
+
+
+async def test_fetch_passes_retries_and_proxy_to_fetch_html(monkeypatch, tmp_path):
+    plugin, _ = make_plugin(
+        monkeypatch,
+        tmp_path,
+        {"fetch_retries": 2, "proxy_url": "http://127.0.0.1:7890"},
+    )
+    calls = []
+
+    async def _fake_fetch_html(url, proxy=None, *, retries=0):
+        calls.append((url, proxy, retries))
+        return "<html>ok</html>"
+
+    monkeypatch.setattr(fetch, "fetch_html", _fake_fetch_html)
+    assert await plugin._fetch("https://example.com/doc") == "<html>ok</html>"
+    assert calls == [("https://example.com/doc", "http://127.0.0.1:7890", 2)]
+
+
+@pytest.mark.parametrize(
+    ("extra_config", "expected_calls"),
+    [
+        ({}, 2),  # 默认重试 1 次：首次 + 1 次重试
+        ({"fetch_retries": 0}, 1),
+        ({"fetch_retries": 2}, 3),
+    ],
+)
+async def test_check_all_retry_exhausted_fails_whole_target(
+    monkeypatch, tmp_path, extra_config, expected_calls
+):
+    """重试耗尽后异常继续上抛：整个监控项本轮失败，同项后续文档不再抓取。"""
+    target = {
+        "id": "retry",
+        "name": "重试项",
+        "enabled": True,
+        "sessions": [],
+        "documents": [
+            {"url": "https://example.com/a", "selector": ".markdown-body"},
+            {"url": "https://example.com/b", "selector": ".markdown-body"},
+        ],
+    }
+    plugin, _ = make_plugin(
+        monkeypatch, tmp_path, {"targets": [target], **extra_config}
+    )
+    calls = []
+
+    async def _fake_via(url, proxy, trust_env):
+        calls.append(url)
+        raise TimeoutError("fetch failed")
+
+    async def _no_sleep():
+        return None
+
+    monkeypatch.setattr(fetch, "_fetch_via", _fake_via)
+    monkeypatch.setattr(fetch, "_sleep_before_retry", _no_sleep)
+    await plugin._check_all()  # 单监控项异常由 _check_all 捕获并记日志
+    assert calls == ["https://example.com/a"] * expected_calls
+    assert "https://example.com/b" not in calls

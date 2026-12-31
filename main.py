@@ -37,8 +37,10 @@ from .src.constants import (
     DEFAULT_AGENT_STEPS,
     DEFAULT_CRON,
     DEFAULT_DECISION_STEPS,
+    DEFAULT_FETCH_RETRIES,
     DEFAULT_HISTORY_ROUNDS,
     MAX_DECISION_REASON_CHARS,
+    MAX_FETCH_RETRIES,
     PLUGIN_NAME,
     TARGETS_KEY,
     TOOL_READ_DEFAULT_LINES,
@@ -734,8 +736,19 @@ class WatchdocPlugin(Star):
         run["decision"] = {"push": push, "reason": reason_text}
         return "决策已记录。"
 
+    def _fetch_retries(self) -> int:
+        """读取抓取重试次数配置，缺失 / 非法 / bool 时回退默认值并夹到 [0, 上限]。"""
+        raw = self.config.get("fetch_retries")
+        if raw is None or raw == "" or isinstance(raw, bool):
+            return DEFAULT_FETCH_RETRIES
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_FETCH_RETRIES
+        return max(0, min(value, MAX_FETCH_RETRIES))
+
     async def _fetch(self, url: str) -> str:
-        """抓取页面 HTML，并按配置透传代理地址。
+        """抓取页面 HTML，并按配置透传代理地址与重试次数。
 
         Args:
             url: 目标地址。
@@ -744,7 +757,7 @@ class WatchdocPlugin(Star):
             页面 HTML 文本。
         """
         proxy = (self.config.get("proxy_url") or "").strip() or None
-        return await fetch.fetch_html(url, proxy=proxy)
+        return await fetch.fetch_html(url, proxy=proxy, retries=self._fetch_retries())
 
     def _to_markdown(
         self, html: str, selector: str, tid: str, is_markdown: bool = False

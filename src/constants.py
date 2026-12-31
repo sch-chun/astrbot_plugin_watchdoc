@@ -22,6 +22,11 @@ DEFAULT_HISTORY_ROUNDS = 0
 MAX_HTML_BYTES = 20 * 1024 * 1024
 # 分块读取的块大小
 FETCH_CHUNK_BYTES = 64 * 1024
+# 单个文档抓取失败后的默认额外重试次数、配置上限与每次重试前的固定等待秒数。
+# 只重试临时性网络 / 服务端错误；重试耗尽后仍抛出异常，让所在监控项本轮一起失败。
+DEFAULT_FETCH_RETRIES = 1
+MAX_FETCH_RETRIES = 5
+FETCH_RETRY_DELAY_SECONDS = 1.0
 MAX_HISTORY_PER_TARGET = 50
 # AstrBot 只在步数预算 >= 16 时才在 80%/90%/95% 处追加收尾提醒
 # （tool_loop_agent_runner.py 的步数预算提示），低于 16 就只剩到达上限那一次

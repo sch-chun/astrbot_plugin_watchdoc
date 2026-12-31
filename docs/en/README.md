@@ -136,6 +136,7 @@ After saving, `watchdoc:check` appears automatically on the dashboard's "Schedul
 | `history_rounds` | `0` | Conversation history rounds referenced: `0` = off (one summary per persona); `-1` = unlimited (all conversation); `>0` = latest N rounds (about one user + one assistant per round, i.e. the latest 2N messages), appended to the prompt to hit cache prefixes more often |
 | `ignore_patterns` | `[]` | Global ignore rules (regular expressions; matching content is removed during normalization) |
 | `proxy_url` | empty | Proxy address (http(s), e.g. `http://127.0.0.1:7890`); empty = direct connection; falls back to direct when the proxy is unavailable |
+| `fetch_retries` | `1` | Extra retry attempts after a single document fetch fails (0–5); only connection errors, timeouts, and HTTP 408/429/5xx are retried; 4xx or oversized responses fail immediately; when retries are exhausted the whole monitor item fails for this round |
 | `send_meme` | `false` | After summarizing, send an extra meme per meme_manager settings (requires meme_manager >= 5.6.0 installed and enabled with its picker on); whether it is actually sent also depends on its send probability and pick result; if meme_manager has "send memes only via tools" enabled, this switch has no effect |
 | `page_background` | empty | Config page background image (png/jpg/jpeg/webp, single image) |
 | `page_background_opacity` | `0.2` | Background image opacity (0–1), only applies with a background image |
